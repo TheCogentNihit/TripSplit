@@ -5,7 +5,7 @@ SITE = {
     "initials": "TS",
     "description": "Plan your route, discover places, and split trip expenses together.",
     "caption": "Plan your route, track expenses, and save memories. Choose a shape to open a trip tool.",
-    "logo": "assets/portfolio-logo.webp",
+    "logo": "assets/profile-portrait.webp",
     "favicon": "favicon.ico",
     "autoplay": True,
     "frame_interval_ms": 2187,

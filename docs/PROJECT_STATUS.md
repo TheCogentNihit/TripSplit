@@ -2,7 +2,7 @@
 
 Updated December 7, 2026.
 
-TripSplit runs locally with account registration, trip planning, and settlement. The homepage follows the supplied portfolio layout and offers regular password accounts and two public demo profiles. The Vercel entry point and PostgreSQL support are in place. Public deployment is pending.
+TripSplit runs locally with account registration, trip planning, and settlement. The homepage follows the supplied portfolio layout and offers regular password accounts and two public demo profiles. The Vercel entry point and PostgreSQL support are in place. The project has a GitHub remote. The earlier Vercel hostname returned `404 DEPLOYMENT_NOT_FOUND`. Vercel shows commit `4d59f05` as Ready and lists `trip-split-ntt13.vercel.app` as the production domain. A live HTTPS request to that domain reached Vercel and returned `500 FUNCTION_INVOCATION_FAILED`. A Vercel runtime screenshot shows an app import failure with frames at the PostgreSQL connection call during startup. The full runtime traceback shows Psycopg trying to resolve a pooler hostname with a leading `@`. A local parser check reproduced this with adjacent raw `@` characters in the URI and confirmed that encoding a password’s `@` as `%40` preserves the expected hostname. A subsequent live check returned HTTP 200 for the production homepage and its stylesheet. The user reported Bad Request without specifying a URL or action. Full account and persistence verification remain pending.
 
 The [hackathon brief](<../Resources/TripSplit_Problem_Statement (2).pdf>) defines the requirements. The [implementation plan](../IMPLEMENTATION_PLAN.md) records the original design and candidate work. This record tracks what shipped locally, the evidence for each claim, and the remaining work. Use it when assembling the final submission README.
 
@@ -23,7 +23,7 @@ The [hackathon brief](<../Resources/TripSplit_Problem_Statement (2).pdf>) define
 
 ## Customize the homepage
 
-Open the top-right menu and choose **Change profile image** to pick a JPG, PNG, or WebP up to 8 MB. The browser crops the image into a square and saves it locally. That choice applies to this browser on this site. **Reset profile image** restores the site's default artwork. [Profile image controls](../public/static/profile-image.js)
+Open the top-right menu and choose **Change profile image** to pick a JPG, PNG, or WebP up to 8 MB. The browser crops the image into a square and saves it locally. That choice applies to this browser on this site. **Reset profile image** restores the supplied black-and-white portrait. The default asset was verified locally through Flask. [Default portrait](../public/static/assets/profile-portrait.webp) [Profile image controls](../public/static/profile-image.js)
 
 To change the site's defaults, edit the public `SITE` settings in one file and restart Flask locally or redeploy. [Site settings](../web/site_config.py)
 
@@ -119,7 +119,7 @@ The brief lists mandatory requirements and hidden cases. It does not publish num
 
 | Work | Evidence to capture |
 | --- | --- |
-| Publish TripSplit | Create the GitHub repository and record its URL. Provision Vercel and PostgreSQL, and set the production hostname and server environment. Record the public URL once it responds. |
+| Publish TripSplit | Production homepage and stylesheet returned HTTP 200. Identify the URL or action behind the user-reported Bad Request. See the [hosting instructions](../README.md#deploy-to-vercel). |
 | Verify the public deployment | Run the Rajasthan walkthrough and the brief's edge cases on the public URL. Check database persistence across requests, both demo sign-ins, same-trip sharing, and Secure cookies. |
 | Prepare the submission | Add verified links, current screenshots, a short reproducible demo, judge-facing feature evidence, setup, and credits to the final README. The brief also allows an optional two-minute demo video. |
 
