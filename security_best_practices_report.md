@@ -1,0 +1,17 @@
+# TripSplit Security Review
+
+This review covers password sign-in, trip access, browser controls, external discovery, and the Vercel deployment configuration. The two public profiles let evaluators try admin and member workflows. Anyone with a sample profile can act as that profile, so trips created under them are for sample data.
+
+## Controls
+
+- **Password accounts and session revocation.** Flask verifies passwords using Werkzeug’s scrypt hashing. Registration enforces a unique normalized username, reserves the demo namespace, and writes the account, password hash, and session in one transaction. Sign-in rotates the random session token and CSRF token. The database stores the account token digest. Tokens expire after 14 days and sign-out revokes the active token. The return destination is restricted to known tabs, the trip library, and valid invite paths. [Account handling](web/accounts.py)
+- **Membership and invite boundaries.** Every trip request verifies membership. Admin permission is required for trip settings, invite replacement, member departures, and closing. Invites expire after seven days. Replacing an invite invalidates the previous link and preserves existing memberships. Auth and invite pages suppress referrers. The local request logger redacts invite codes and auth query strings. [Trip routes](web/app.py) · [Request logging](web/security.py)
+- **Public request and provider budgets.** Account creation, password attempts, trip creation, and invite redemption have separate hourly limits for each network peer and across the installation. Quota records use a keyed digest of the network address. Excess requests get HTTP 429 and Retry-After. Live Discover has separate per-identity and global hourly limits. Curated suggestions and the Maps search remain available after the live quota is reached. [Quota implementation](web/security.py)
+- **Browser controls.** Forms use CSRF validation. The app caps body size and multipart fields, restricts scripts and framing through Content Security Policy, and disables camera and microphone. Editing a discovery search uses POST. Gemini receives the travel request and its guide context. Locate Me coordinates stay in the browser. [Request checks and headers](web/app.py) · [Discovery logic](web/discovery.py) · [Map code](public/static/map.js)
+- **Hosted persistence and cookies.** Hosted mode requires explicit trusted hostnames, a stable signing key, and a shared PostgreSQL database over TLS. The cookie is HTTP-only, SameSite=Lax, Secure, and host-only. Trip writes use a database transaction with a version check to reject stale edits. [Hosting configuration](web/app.py) · [Database transaction](web/database.py)
+
+## Verification and Deployment Checks
+
+- The automated tests cover password errors, login rate limiting across browsers, safe return paths, account session revocation, concurrent first login, admin permissions, invite expiry, quotas, and competing trip edits. [Account tests](tests/test_accounts.py) · [Security tests](tests/test_security.py) · [Trip tests](tests/test_trips.py)
+- An earlier dependency audit reported no known vulnerabilities in the requirements at the time. The password sign-in update removed the OAuth client and its HTTP dependency. [Requirements](requirements.txt)
+- On Vercel, confirm the production domain, Secure cookie, both demo sign-ins, shared updates, and invite replacement on the public HTTPS URL. Keep the signing key, provider API keys, and database URL in hosting settings. [Vercel setup](README.md#deploy-to-vercel)

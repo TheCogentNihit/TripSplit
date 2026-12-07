@@ -1,0 +1,8 @@
+.env
+.env.*
+.venv/
+instance/
+tests/
+docs/
+Resources/
+**/__pycache__/

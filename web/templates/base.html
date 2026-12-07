@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="{{url_for('static', filename=config.SITE.favicon)}}"><title>{% block title %}{{config.SITE.name}}{% endblock %}</title><link rel="stylesheet" href="{{url_for('static',filename='site.css')}}">
+<link rel="stylesheet" href="{{url_for('static',filename='workspace.css')}}">
+{% block head %}{% endblock %}<script defer src="{{url_for('static',filename='site.js')}}"></script></head>
+<body class="{% block page_class %}{% endblock %}"><header class="mast"><a href="/" class="brand" aria-label="{{config.SITE.name}} home"><i aria-hidden="true">◒</i> {{config.SITE.name}}</a>
+{% block header %}{% endblock %}
+<details class="menu">
+  <summary aria-label="Workspace menu">{{g.account.name[:2]|upper if g.account else config.SITE.initials}}</summary>
+  <div>
+    {% if g.account %}<span class="menu-account">{{g.account.name}}</span>{% endif %}
+    <a href="/">Trip home</a>
+    <a href="{{url_for('library')}}">My trips</a>
+    <a href="{{url_for('library', _anchor='create')}}">Create trip</a>
+    {% if g.account %}
+      <form method="post" action="{{url_for('auth.logout')}}">
+        <input type="hidden" name="csrf" value="{{session.csrf}}">
+        <button type="submit">Sign out</button>
+      </form>
+    {% else %}
+      <a href="{{url_for('auth.login')}}">Sign in</a>
+      <a href="{{url_for('auth.register')}}">Create account</a>
+    {% endif %}
+  </div>
+</details></header>
+{% for msg in get_flashed_messages() %}<p class="notice" role="alert">{{msg}}</p>{% endfor %}
+{% block body %}{% endblock %}</body></html>

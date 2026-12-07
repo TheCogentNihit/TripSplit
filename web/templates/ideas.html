@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% block title %}{{kind}} in {{city}} · {{config.SITE.name}}{% endblock %}
+{% block page_class %}trip-page theme-discover{% endblock %}
+{% block head %}<script defer src="{{url_for('static', filename='map-recommendations.js')}}"></script>{% endblock %}
+{% block body %}
+<main class="shell discovery-results">
+  <script type="application/json" id="discovery-map-results" data-scope="{{t.id}}:{{actor}}">{{map_recommendations|tojson}}</script>
+  <form class="discovery-edit" method="post" action="{{url_for('discover', tid=t.id)}}">
+    <input type="hidden" name="csrf" value="{{session.csrf}}">
+    <input type="hidden" name="edit" value="1">
+    <input type="hidden" name="stop" value="{{stop.id}}">
+    <input type="hidden" name="destination" value="{{destination}}">
+    <input type="hidden" name="preferences" value="{{preferences}}">
+    <input type="hidden" name="kind" value="{{kind}}">
+    <button type="submit">Edit search</button>
+  </form>
+  <header class="trip-heading">
+    <span class="section-mark" aria-hidden="true">✦</span>
+    <h1>{{city}}</h1>
+  </header>
+
+  <div class="title-line list-title">
+    <h2>{{'AI suggestions' if choice else 'Places to explore'}}</h2>
+    <span>{{kind}} in {{city}}</span>
+    {% if map_recommendations %}<a class="button" href="{{url_for('workspace',tid=t.id,tab='Map',recommendations=1)}}">Show recommendations on trip map</a>{% endif %}
+  </div>
+  {% if limit_reached %}
+    <p role="status">Live search reached its hourly limit. You can still use the saved guide and Maps search.</p>
+  {% elif choice and choice.place %}
+    <p class="guide-pick">Suggested first stop <strong>{{choice.place}}</strong></p>
+  {% elif configured and not choice and cards %}
+    <p role="status">AI suggestions are temporarily unavailable. Here are results for {{city}}.</p>
+  {% endif %}
+
+  {% if cards %}
+    <div class="guide-grid">
+      {% for card in cards %}
+        <article class="row guide-card{% if card.provider %} live-place{% endif %}{% if card.featured %} featured-place{% endif %}">
+          <div class="guide-meta">
+            <span>{{card.area or city}}</span>
+            {% if card.featured %}<span class="status">AI pick</span>{% endif %}
+            {% if card.generated %}<span class="status">AI idea</span>{% endif %}
+            {% if card.provider %}<span class="place-source" translate="no">Google Maps</span>{% endif %}
+          </div>
+          <h3>{{card.name}}</h3>
+          {% if card.description %}<p>{{card.description}}</p>{% endif %}
+          {% if card.tip %}<p class="guide-tip">{{card.tip}}</p>{% endif %}
+          <div class="guide-actions">
+            {% if writable and save_stop and not card.provider %}
+              <form method="post" action="{{url_for('update', tid=t.id)}}">
+                <input type="hidden" name="version" value="{{t.version}}">
+                <input type="hidden" name="csrf" value="{{session.csrf}}">
+                <input type="hidden" name="action" value="save-place">
+                <input type="hidden" name="tab" value="Route">
+                <input type="hidden" name="stop" value="{{save_stop.id}}">
+                <input type="hidden" name="place" value="{{card.name}}">
+                <button>Save to {{save_stop.name}}</button>
+              </form>
+            {% endif %}
+            <a href="{{card.url}}" target="_blank" rel="noopener noreferrer">View on Maps</a>
+            {% if card.source %}<a href="{{card.source}}" target="_blank" rel="noopener noreferrer">Guide source</a>{% endif %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="panel">
+      {% if limit_reached %}<p>There are no saved guide entries for {{kind|lower}} in {{city}} yet.</p>
+      {% elif configured %}<p role="status">AI suggestions are temporarily unavailable for {{city}}.</p>
+      {% else %}<p>There are no guide entries for {{kind|lower}} in {{city}} yet.</p>{% endif %}
+      <p>Try a different interest or search for places in {{city}} on Maps.</p>
+    </div>
+  {% endif %}
+  {% if writable and not save_stop and cards %}
+    <p class="guide-note"><a href="{{url_for('workspace',tid=t.id,tab='Route',new_stop=city)}}#add-stop">Add {{city}} to the route</a> to save ideas for that stop.</p>
+  {% endif %}
+  <a class="button maps-search" href="{{search}}" target="_blank" rel="noopener noreferrer">Search Maps for {{query}}</a>
+</main>
+{% endblock %}

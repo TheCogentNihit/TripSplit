@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Invite expired · {{config.SITE.name}}{% endblock %}
+{% block page_class %}trip-page theme-members{% endblock %}
+{% block body %}
+<main class="shell narrow">
+  <header class="trip-heading"><h1>Invite expired</h1></header>
+  <p>Ask the trip admin for a new invite. Existing members can still open the trip.</p>
+  <a class="button" href="{{url_for('library')}}">Your trips</a>
+</main>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% block title %}{{'Rejoin' if rejoining else 'Join'}} {{trip.name}} · {{config.SITE.name}}{% endblock %}
+{% block page_class %}trip-page theme-members{% endblock %}
+{% block body %}
+<main class="shell narrow">
+  <header class="trip-heading">
+    <span class="section-mark" aria-hidden="true">◉</span>
+    <h1>{{'Rejoin' if rejoining else 'Join'}} {{trip.name}}</h1>
+  </header>
+  {% if trip.closed %}
+    <p>This trip has closed.</p>
+  {% elif needs_account %}
+    <div class="panel">
+      <p>Use your own account to join and open this trip on any device.</p>
+      <a class="button primary" href="{{url_for('auth.register', next=url_for('join', code=invite_code))}}">Create account</a>
+      <a class="button" href="{{url_for('auth.login', next=url_for('join', code=invite_code))}}">Sign in</a>
+    </div>
+  {% else %}
+    <form class="panel join-form" method="post">
+      <input type="hidden" name="csrf" value="{{session.csrf}}">
+      {% if rejoining %}
+        <p>You’ll start a new participation period. Your earlier expenses and shares stay with the same member record.</p>
+      {% else %}
+        {% if not g.account %}<p>Join as a guest and return to this demo from the same browser.</p>{% endif %}
+        <label>Your name<input name="display" required maxlength="60" autocomplete="given-name" {% if g.account %}value="{{g.account.name}}"{% endif %}></label>
+      {% endif %}
+      <button class="primary">{{'Rejoin trip' if rejoining else 'Join trip'}}</button>
+      {% if not g.account %}<a href="{{url_for('auth.login', next=url_for('join', code=invite_code))}}">Sign in to join with an account</a>{% endif %}
+    </form>
+  {% endif %}
+</main>
+{% endblock %}

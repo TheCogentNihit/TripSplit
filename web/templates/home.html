@@ -1,0 +1,112 @@
+{%- set site = config.SITE -%}
+{%- set auth_values = auth_values|default({}) -%}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{site.description}}">
+  <title>{{'Create account · ' if show_register else 'Sign in · ' if show_login else ''}}{{site.name}}</title>
+  <link rel="icon" href="{{url_for('static', filename=site.favicon)}}">
+  <link rel="stylesheet" href="{{url_for('static', filename='home.css')}}">
+  <script defer src="{{url_for('static', filename='home.js')}}"></script>
+  <script type="module" src="{{url_for('static', filename='profile-image.js')}}"></script>
+</head>
+<body>
+  <details class="landing-menu">
+    <summary aria-label="{{site.name}} menu">
+      <img src="{{url_for('static', filename=site.logo)}}" alt="" width="64" height="64">
+    </summary>
+    <nav aria-label="{{site.name}}">
+      <a href="{{url_for('home')}}">Home</a>
+      {% if g.account %}
+        <a href="{{url_for('library')}}">My trips</a>
+        <a href="{{url_for('library', _anchor='create')}}">Create trip</a>
+        <form action="{{url_for('auth.logout')}}" method="post">
+          <input type="hidden" name="csrf" value="{{session.csrf}}">
+          <button type="submit">Sign out</button>
+        </form>
+      {% else %}
+        <a href="{{url_for('auth.login')}}" data-login>Sign in</a>
+        <a href="{{url_for('auth.register')}}">Create account</a>
+        <a href="{{url_for('library')}}">Your trips</a>
+      {% endif %}
+      <button type="button" data-profile-change hidden>Change profile image</button>
+      <button type="button" data-profile-reset hidden>Reset profile image</button>
+      <input type="file" data-profile-file accept="image/jpeg,image/png,image/webp" hidden>
+      <p class="profile-status" data-profile-status role="status"></p>
+      <button class="landing-motion" type="button" hidden>{{'Pause animation' if site.autoplay else 'Play animation'}}</button>
+    </nav>
+  </details>
+
+  <main class="landing-stage" aria-labelledby="project-name">
+    <h1 class="landing-name" id="project-name">{{site.name}}</h1>
+    <div class="landing-board">
+      <nav class="landing-tiles" aria-label="Trip tools" data-frame="0"
+           data-autoplay="{{'true' if site.autoplay else 'false'}}" data-frame-interval="{{site.frame_interval_ms}}">
+        {% for tile, section, label in site.tiles %}
+          <a class="landing-tile {{tile}}" data-cursor="View" data-section="{{section}}"
+             {% if not g.account %}data-login{% endif %}
+             href="{{url_for('workspace', tid=featured_trip, tab=section) if featured_trip else url_for('library', _anchor='create') if g.account else url_for('auth.login', section=section)}}"
+             aria-label="{{label}}">
+            <span aria-hidden="true">{{label[:1]}}</span>
+          </a>
+        {% endfor %}
+        <span class="landing-tile accent" aria-hidden="true"></span>
+      </nav>
+      <a class="landing-entry" data-cursor="{{'Trips' if g.account else 'Sign in'}}"
+         {% if not g.account %}data-login{% endif %}
+         href="{{url_for('library') if g.account else url_for('auth.login')}}">
+        {{'My trips' if g.account else 'Sign in'}}
+      </a>
+      <p class="landing-caption">{{site.caption}}</p>
+    </div>
+  </main>
+
+  {% if not g.account or show_login %}
+    <dialog class="landing-login" aria-labelledby="login-title" {% if show_login %}open{% endif %}>
+      <section class="login-card">
+        <div class="login-heading">
+          <h1 id="login-title">{{'Create your account' if show_register else 'Sign in to ' ~ site.name}}</h1>
+          <a class="login-close" href="{{url_for('home')}}" aria-label="{{'Close account creation' if show_register else 'Close sign-in'}}">×</a>
+        </div>
+        {% if show_register %}<p>Use your account to keep access to your trips on any device.</p>{% endif %}
+        <form class="login-form" action="{{url_for('auth.register' if show_register else 'auth.login')}}" method="post">
+          <input type="hidden" name="csrf" value="{{session.csrf}}">
+          <input type="hidden" name="section" value="{{login_section|default('Overview')}}">
+          <input type="hidden" name="next" value="{{next_path|default('')}}">
+          {% if login_error %}<p class="login-error" role="alert">{{login_error}}</p>{% endif %}
+          {% if show_register %}
+            <label>Display name<input name="display" required maxlength="60" autocomplete="nickname" value="{{auth_values.display|default('')}}" autofocus></label>
+          {% endif %}
+          <label>Username<input name="username" required maxlength="{{32 if show_register else 80}}" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{auth_values.username|default('')}}" {% if not show_register %}autofocus{% endif %}></label>
+          {% if show_register %}
+            <label>Password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"><small>Use at least 12 characters.</small></label>
+            <label>Confirm password<input name="confirm" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+          {% else %}
+            <label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+          {% endif %}
+          <button class="login-submit" type="submit">{{'Create account' if show_register else 'Sign in'}}</button>
+        </form>
+        {% if show_register %}
+          <p>Already have an account? <a href="{{url_for('auth.login', next=next_path, section=login_section)}}">Sign in</a>.</p>
+        {% else %}
+          <p>New to {{site.name}}? <a href="{{url_for('auth.register', next=next_path|default(''), section=login_section|default('Overview'))}}">Create account</a>.</p>
+          <p>Use a demo profile to explore the shared Rajasthan trip and IIT Patna itineraries with sample data.</p>
+          <div class="login-profiles" aria-label="Demo credentials">
+          {% for username, password, name in profiles %}
+            <div class="login-profile">
+              <strong>{{name}} · {{'Admin' if loop.first else 'Member'}}</strong>
+              <code>{{username}}</code><code>{{password}}</code>
+              <button type="button" hidden data-username="{{username}}" data-password="{{password}}">Use {{name}}</button>
+            </div>
+          {% endfor %}
+          </div>
+        {% endif %}
+      </section>
+    </dialog>
+  {% endif %}
+  <div class="landing-transition" hidden aria-hidden="true"></div>
+  <div class="landing-cursor" aria-hidden="true"><span></span></div>
+</body>
+</html>

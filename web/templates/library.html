@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block title %}Your trips · {{config.SITE.name}}{% endblock %}
+{% block page_class %}trip-home{% endblock %}
+{% block body %}
+<main>
+  <section class="library shell" id="library">
+    {% macro trip_row(t) %}
+      <a class="trip-row" href="{{url_for('workspace', tid=t.id)}}">
+        <strong>{{t.name}}</strong><span>{% if t.closed %}Closed · {% elif t.demo %}Demo · {% endif %}{{t.stops|length}} stops · {{t.start}} — {{t.end}}</span>
+      </a>
+    {% endmacro %}
+    <div class="title-line">
+      <h2>Your trips</h2>
+      {% if g.account %}
+        <form method="post" action="{{url_for('create')}}">
+          <input type="hidden" name="csrf" value="{{session.csrf}}">
+          <button name="demo" value="1">New demo copy</button>
+        </form>
+      {% endif %}
+      {% if trips or campus_demos %}
+        <a class="button" href="#create">Create trip</a>
+      {% endif %}
+    </div>
+    {% for t in trips %}{{trip_row(t)}}{% endfor %}
+    {% if not trips and not campus_demos %}
+      <p>Your saved trips will appear here.</p>
+    {% endif %}
+    {% if campus_demos %}
+      <div class="campus-demos">
+        <h2>IIT Patna demo trips</h2>
+        {% for t in campus_demos %}{{trip_row(t)}}{% endfor %}
+      </div>
+    {% endif %}
+
+    <section id="create">
+      <h2>Create a trip</h2>
+      {% if not g.account %}
+        <p>Sign in to create a trip and access it on another device.</p>
+        <a class="button primary" href="{{url_for('auth.register', next='/trips#create')}}">Create account</a>
+        <a class="button" href="{{url_for('auth.login', next='/trips#create')}}">Sign in</a>
+      {% else %}
+      <form class="fields" data-trip-builder action="{{url_for('create')}}" method="post">
+        <input type="hidden" name="csrf" value="{{session.csrf}}">
+        <div class="wide trip-template">
+          <label>Start from a template
+            <select name="preset">
+              <option value="">Blank trip</option>
+              {% for id, preset in presets.items() %}
+                <option value="{{id}}" data-name="{{preset.name}}" data-origin="{{preset.stops[0]}}" data-destination="{{preset.stops[-1]}}"
+                  data-stops="{{preset.stops|join(' → ')}}" data-days="{{preset.days}}">{{preset.name}}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <p data-template-summary aria-live="polite">Templates fill in your route and travel modes. Add dates or use the suggested duration.</p>
+        </div>
+        {% for key, label, limit in [('name','Trip name',150),('display','Your name',60),('origin','Origin',150),('destination','Destination',150)] %}
+          <label>{{label}}<input {% if key=='display' %}required{% endif %} name="{{key}}" maxlength="{{limit}}" {% if key=='display' and g.account %}value="{{g.account.name}}"{% endif %}></label>
+        {% endfor %}
+        <label>Start date<input type="date" name="start"></label>
+        <label>End date<input type="date" name="end"></label>
+        <label>Base currency<select name="currency">{% for c in currencies %}<option>{{c}}</option>{% endfor %}</select></label>
+        <label>Trip time zone<input name="zone" value="Asia/Kolkata" required></label>
+        <button class="primary">Create trip</button>
+      </form>
+      {% endif %}
+    </section>
+  </section>
+</main>
+{% endblock %}
