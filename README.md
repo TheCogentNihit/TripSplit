@@ -25,9 +25,9 @@ TripSplit brings a group’s itinerary, shared spending, map, and settlement int
 
 | Goal | Steps |
 | --- | --- |
-| Open the shared demo | Open the main TripSplit URL and choose **Use Aman → Sign in**. The Rajasthan trip opens on **Discover**. |
+| Open the shared demo | Open TripSplit’s animated homepage and select **Sign in**. Choose **Use Aman**, then submit the form to open the Rajasthan trip on **Discover**. |
 | Try changes in a separate demo | Open the portrait menu on the animated homepage and choose **Try a demo trip**. Each click creates a separate Rajasthan ledger, so you can add a stop, log an expense, or close it without changing the shared example. The demo banner links to **Create a real trip**. [Animated homepage](https://trip-split-ntt13.vercel.app/home) |
-| Verify that two people see the same trip | Sign in as Aman in one browser. In a separate browser profile, open the main URL and choose **Use Riya → Sign in**. Both accounts share the Rajasthan trip. Aman is the admin and Riya is a member. Open **My trips** to see the five additional IIT Patna demos. |
+| Verify that two people see the same trip | Sign in as Aman in one browser. In a separate browser profile, open the homepage and select **Sign in**, then use Riya’s demo profile. Both accounts share the Rajasthan trip. Aman is the admin and Riya is a member. Open **My trips** to see the five additional IIT Patna demos. |
 | Reproduce the worked example | Open **Settlement** in a fresh Rajasthan demo. The total is **₹12,600**, Neha’s share is **₹300**, and the plan has **three transfers**. The advance hotel booking and Day 2 dinner exclude Neha. The Day 4 scooter rental includes her. |
 | Scan and join a trip | In a fresh demo, choose **Invite travelers**. The join code and QR appear together. Scan from a second device or copy the code into **Join by code**. **Create a guest seat** demonstrates a name and PIN. Return to that seat in another browser to see that it keeps the same ledger identity. |
 | Check the map and suggestions | Open **Map** and inspect Jaipur’s spending and the Hawa Mahal photograph. In **Discover**, ask “What places should I visit in Sikkim?” to see destination-specific cards and a link that opens those recommendations on the trip map. |

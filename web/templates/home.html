@@ -49,7 +49,12 @@
   </details>
 
   <main class="landing-stage" aria-labelledby="project-name">
-    <h1 class="landing-name" id="project-name">{{site.name}}</h1>
+    <div class="landing-heading">
+      <h1 class="landing-name" id="project-name">{{site.name}}</h1>
+      {% for message in get_flashed_messages(category_filter=['signed-out']) %}
+        <p class="landing-status" role="status">{{message}}</p>
+      {% endfor %}
+    </div>
     <div class="landing-board">
       <nav class="landing-tiles" aria-label="Trip tools" data-frame="0"
            data-autoplay="{{'true' if site.autoplay else 'false'}}" data-frame-interval="{{site.frame_interval_ms}}">

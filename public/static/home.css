@@ -36,17 +36,26 @@ button { cursor: pointer; }
   padding: 24px;
 }
 
-.landing-name {
+.landing-heading {
   position: absolute;
   top: var(--corner);
   left: var(--corner);
   max-width: calc(100% - 3 * var(--corner) - var(--menu-size));
+}
+
+.landing-name {
   margin: 0;
   font-size: clamp(1.5rem, 3vw, 2.5rem);
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -.05em;
   overflow-wrap: anywhere;
+}
+
+.landing-status {
+  margin: .5rem 0 0;
+  font-size: .875rem;
+  line-height: 1.4;
 }
 
 .landing-board {

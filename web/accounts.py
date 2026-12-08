@@ -8,7 +8,7 @@ import time
 from contextlib import closing
 from typing import NamedTuple
 
-from flask import Blueprint, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import domain
@@ -280,6 +280,7 @@ def register_accounts(app, connect, tabs):
         reset_browser_session()
         if request.form.get("switch"):
             return redirect(url_for("auth.login", next=next_path) if next_path else url_for("auth.login"))
+        flash("You’re signed out.", "signed-out")
         return redirect(url_for("home"))
 
     app.register_blueprint(auth)

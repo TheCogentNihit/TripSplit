@@ -190,10 +190,6 @@ def tab(tid,name='Overview'):
     return redirect(url_for('workspace',tid=tid,tab=name))
 
 @app.get('/')
-def start():
-    return redirect(url_for('home' if g.account else 'auth.login'))
-
-
 @app.get('/home')
 def home():
     featured_trip = None
