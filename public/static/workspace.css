@@ -699,3 +699,83 @@
 .guide-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 14px; padding-top: 8px; margin-top: auto; font-size: .9rem; }
 .discovery-results .maps-search { margin-top: 8px; }
 @media (max-width: 650px) { .guide-grid { grid-template-columns: 1fr; } }
+
+.invite-card h2 { margin: 0; }
+.invite-qr img {
+  display: block;
+  margin-top: 12px;
+  border-radius: 10px;
+  background: white;
+}
+.join-form { display: grid; gap: 12px; }
+.join-form button { justify-self: start; }
+.participant { flex-wrap: wrap; }
+.sync-notice { margin: 0 0 12px; }
+.activity-list { list-style: none; padding: 0; }
+.activity-list li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.activity-list time { display: block; opacity: .75; font-size: .87rem; }
+.category-donut { display: block; max-width: 100%; margin: 0 auto 18px; }
+.trip-progress { display: grid; gap: 6px; margin: 0 0 18px; }
+.trip-progress progress { width: min(300px, 100%); accent-color: #608739; }
+.notice.settled { background: #e0efcb; color: #253a17; }
+@media (prefers-reduced-motion: no-preference) {
+  .notice.settled { animation: trip-enter .35s ease-out; }
+}
+.visually-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.visually-hidden:focus { position: static; width: 100%; height: 5em; clip-path: none; }
+.member-card code { overflow-wrap: anywhere; }
+.upi-pay { white-space: nowrap; }
+.mobile-expense-action { display: none; }
+button, .button, summary { touch-action: manipulation; }
+button:active, .button:active { translate: 0 1px; }
+
+[data-display-theme="dark"] {
+  color-scheme: dark;
+  --paper: #171920;
+  --surface: #22252f;
+  --ink: #f4f2eb;
+  --muted: #c0bfc5;
+  --line: #454a57;
+}
+[data-display-theme="dark"] :is(.theme-overview, .theme-route, .theme-expenses, .theme-map, .theme-discover, .theme-memories, .theme-members, .theme-settlement) {
+  --tint: #30353f;
+  --accent-ink: #15161f;
+}
+[data-display-theme="dark"] .theme-map { --accent: #95a9ff; }
+[data-display-theme="dark"] :is(.trip-sidebar, .panel, .row, .ledger, .trip-row, .menu > div, .balance-card, .memory-card, .charts > section, .tablewrap, .map-card, .map-recommendations, .transfer-list, .memory-stop) {
+  background-color: var(--surface);
+  border-color: var(--line);
+}
+[data-display-theme="dark"] :is(.trip-heading, .settlement-total) { background: var(--tint); border-color: var(--line); }
+[data-display-theme="dark"] :is(.metrics a, .section-mark) { color: #15161f; }
+[data-display-theme="dark"] :is(.crumb, .lead, .row p, .ledger p, small, .menu-account, .place-source) { color: var(--muted); }
+[data-display-theme="dark"] :is(button, .button, input:not([type=checkbox]):not([type=hidden]), textarea, select) {
+  background-color: #2b2e3a;
+  color: var(--ink);
+  border-color: var(--line);
+}
+[data-display-theme="dark"] :is(.primary, .brand i, .menu > summary) {
+  background: #e9ede4;
+  color: #15161f;
+}
+[data-display-theme="dark"] :is(button, .button, .menu a):hover { background: #3d4354; color: var(--ink); }
+[data-display-theme="dark"] .notice { background: #4e4225; }
+
+@media (max-width: 560px) {
+  .trip-sidebar nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .trip-sidebar nav a { overflow-wrap: normal; }
+  .settlement-table :is(th, td):not(:first-child) { white-space: nowrap; font-size: clamp(.69rem, 2.9vw, .86rem); }
+  .settlement-table table { min-width: 265px; }
+  .trip-page :is(input:not([type=checkbox]), textarea, select) { font-size: 16px; }
+  .trip-page :is(button, .button, summary) { min-height: 44px; }
+  .trip-page .workspace { padding-bottom: calc(90px + env(safe-area-inset-bottom)); }
+  .trip-page .mobile-expense-action {
+    display: inline-flex;
+    position: fixed;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    right: max(12px, env(safe-area-inset-right));
+    z-index: 20;
+    align-items: center;
+    box-shadow: 0 4px 18px #0003;
+  }
+}

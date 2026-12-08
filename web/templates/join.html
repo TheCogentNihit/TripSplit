@@ -9,13 +9,14 @@
   </header>
   {% if trip.closed %}
     <p>This trip has closed.</p>
-  {% elif needs_account %}
+  {% else %}
+  {% if needs_account %}
     <div class="panel">
       <p>Use your own account to join and open this trip on any device.</p>
       <a class="button primary" href="{{url_for('auth.register', next=url_for('join', code=invite_code))}}">Create account</a>
       <a class="button" href="{{url_for('auth.login', next=url_for('join', code=invite_code))}}">Sign in</a>
     </div>
-  {% else %}
+  {% elif g.account or rejoining or not guest_seats %}
     <form class="panel join-form" method="post">
       <input type="hidden" name="csrf" value="{{session.csrf}}">
       {% if rejoining %}
@@ -27,6 +28,23 @@
       <button class="primary">{{'Rejoin trip' if rejoining else 'Join trip'}}</button>
       {% if not g.account %}<a href="{{url_for('auth.login', next=url_for('join', code=invite_code))}}">Sign in to join with an account</a>{% endif %}
     </form>
+  {% endif %}
+  {% if guest_seats and not rejoining %}
+    {% for mode, label in [('new','Create a guest seat'),('return','Return to a guest seat')] %}
+      <details class="panel">
+        <summary>{{label}}</summary>
+        <form class="join-form" method="post">
+          <input type="hidden" name="csrf" value="{{session.csrf}}">
+          <input type="hidden" name="seat" value="{{mode}}">
+          <label>Guest name <input name="display" maxlength="60" autocomplete="off" required></label>
+          <label>Six-digit PIN <input name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="{{'new-password' if mode=='new' else 'current-password'}}" required></label>
+          <p>{{'Keep this PIN to reopen your seat on another device.' if mode=='new' else 'Use the name and PIN you chose when you joined.'}}</p>
+          <button>{{label}}</button>
+        </form>
+      </details>
+    {% endfor %}
+    {% if not needs_account %}<a class="button" href="{{url_for('auth.login', next=url_for('join', code=invite_code))}}">Sign in with an account</a>{% endif %}
+  {% endif %}
   {% endif %}
 </main>
 {% endblock %}

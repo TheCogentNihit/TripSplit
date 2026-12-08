@@ -1,10 +1,94 @@
 # TripSplit
 
-TripSplit is a collaborative trip planner. The homepage uses the four morphing layouts of the [portfolio reference](https://github.com/mantrakhandelwaljee-lgtm/personal-portfolio) with permission. Its shapes open TripSplit tools for route planning, expenses, the map, discovery, memories, and settlement.
+TripSplit brings a group’s itinerary, shared spending, map, and settlement into one workspace. Travelers can plan a multi-stop route, join or leave partway through it, split only the costs they participated in, and see exactly who should pay whom. It was built for the Google Developer IIT Patna × Hack2Skill TripSplit challenge.
+
+[Open TripSplit](https://trip-split-ntt13.vercel.app/) · [Source code](https://github.com/TheCogentNihit/TripSplit) · [Challenge brief](<Resources/TripSplit_Problem_Statement (2).pdf>) · [Verification record](docs/PROJECT_STATUS.md#verification-record)
+
+## Try the two demo flows
+
+| Goal | Steps |
+| --- | --- |
+| Try the app without registering | Open the portrait menu on the homepage and choose **Try a demo trip**. Each click creates a separate Rajasthan ledger, so you can add a stop, log an expense, or close it without changing the shared example. The demo banner links to **Create a real trip**. |
+| Verify that two people see the same trip | Open two browser profiles. In the first, choose **Sign in → Use Aman → Sign in**. In the second, use Riya. Aman is the admin and Riya is a member of the same Rajasthan trip and five IIT Patna demo trips. Open **My trips** for the full list. |
+| Reproduce the worked example | Open **Settlement** in a fresh Rajasthan demo. The total is **₹12,600**, Neha’s share is **₹300**, and the plan has **three transfers**. The advance hotel booking and Day 2 dinner exclude Neha. The Day 4 scooter rental includes her. |
+| Scan and join a trip | In a fresh demo, choose **Invite travelers → Show QR code**. Scan from a second device or copy the code into **Join by code**. **Create a guest seat** demonstrates a name and PIN. Return to that seat in another browser to see that it keeps the same ledger identity. |
+| Check the map and suggestions | Open **Map** and inspect Jaipur’s spending and the Hawa Mahal photograph. In **Discover**, ask “What places should I visit in Sikkim?” to see destination-specific cards and a link that opens those recommendations on the trip map. |
+
+The demos use sample data. Use a personal account for real trips and a fresh demo copy for destructive walkthroughs such as closing a trip or removing an expense. The hosted environment serves the last deployment, so newly added features appear when their commit reaches Vercel Production.
+
+## Create, invite, and collaborate
+
+1. Open **Create account** and choose a username and password. Regular accounts can sign in on another device. No OAuth provider is needed.
+2. Open **My trips → Create a trip**. Enter the origin, destination, dates, base currency, and time zone. A template can fill in stops and travel modes for Rajasthan, Sikkim, or Patna. The trip creator is its admin.
+3. Open **Invite travelers** or **Members**. Share the **link**, copy the **join code**, or show the **QR code**. All three lead to the same confirmation page. New codes use 12 characters and can be pasted with or without separators. Existing invites continue to work until they expire or are replaced.
+4. Recipients open the link, scan the QR, or choose **Join by code** from the homepage or workspace menu. They sign in or register, then confirm **Join trip**. The server records the join instant and assigns the Member role.
+5. A traveler can end their participation from **Members → Leave trip**. The admin can schedule another traveler’s departure or mark them inactive immediately. Departing travelers keep their past payments, shares, and entitlement to receive a settlement. Rejoining creates a new participation window on the existing member record. A departing admin hands ownership to an active traveler or closes the trip if they’re the last one.
+
+**Guest PIN seats.** In a fresh demo, guests can choose a name and six-digit PIN. For regular trips, the admin can enable guest PIN seats in **Members → Trip settings**. A guest can reopen their existing seat with its name, PIN, and a valid invite. **Switch guest seat** is available once the current seat has a PIN. Account holders can use **Switch account** or **Sign out** from the workspace menu. The trip admin can replace the invite at any time. Invites expire after seven days, and replacement invalidates the old code, QR, and link while preserving existing memberships.
+
+## Feature guide
+
+| Feature | How it works | Where to try it |
+| --- | --- | --- |
+| Trip library | Lists your trips newest first, with the campus demos grouped separately. Password accounts keep access across browsers. Self-contained guest demos start from the same sample data. | **My trips** |
+| Route planning | Build an itinerary with any number of intermediate stops. The Overview tracks progress through the trip’s dates. Insert one by entering its position, reorder existing stops, and remove stops while retaining expenses associated with archived stops. Record arrival, departure, duration, notes, and optional coordinates. | **Route → Add a stop** or **Edit stop** |
+| Per-leg travel modes | Select car/cab, bus, train, flight, bike/two-wheeler, or walking for each pair of consecutive stops. Editing the route preserves modes on unchanged adjacent stops. | **Route → Save mode** |
+| Shared expenses | Record a payer, amount, title, one of six categories, timestamp, optional stop, and notes. Quick-add presets start common entries such as hotel bills and cab fares. Mark prepaid reservations as fixed. | **Expenses → Add expense** |
+| Expense changes | An author or admin can edit or remove an open expense. The existing participant list remains selected when editing. An explicitly approved participation override is marked in the ledger. | **Expenses → Edit expense** |
+| Equal, exact, and weighted shares | Divide among the selected people, enter a specific amount for each, or give each a whole-number weight. A preview shows each selected traveler’s amount. The server validates the final values. | **Expenses → Split** |
+| Membership-aware defaults | The selected expense time determines the default participants. An admin can explicitly include someone from outside their participation window. Selected allocations stay as recorded. Automatic equal expenses recompute as membership changes. | **Expenses → Participants** |
+| Running balances | Each traveler sees how much they paid, their share, and the difference. Positive balances are owed to the traveler; negative balances are due. | **Members**, **Overview**, and **Settlement** |
+| Live updates | Visible workspaces check the trip version every five seconds. Clean summary pages refresh when a change arrives. Editing views show a refresh prompt so an incoming update does not erase an in-progress form. | Open the same trip in two browsers. |
+| Activity history | A shared timeline shows recent joins, route changes, expense changes, membership updates, and closure. | **Activity** |
+| Report and closure | Shows total and per-person spend, paid-versus-share balances, category and day-by-day charts, and debt-simplified transfers. Closing locks network writes to the route and ledger. | **Settlement → Close trip** |
+| CSV and copy tools | Copy a paste-ready settlement plan, a join code, an invite link, or a UPI ID. The CSV exports one row per expense-participant allocation, with currency and exact minor units. The total field repeats across allocations for the same expense ID. | **Members** or **Settlement** |
+| UPI payment links | For INR settlements, the sender sees **Pay via UPI** when the payee has a UPI ID. The installed payment app receives the recipient and amount for confirmation. Payment confirmation and status stay in the UPI app. | **Members → Edit member details**, then **Settlement** |
+| Interactive map | Shows route and stop pins, stop-level spending, memories, curated recommendations, and saved places. Hover, tab to, or tap a pin for details and available photos. **Locate me** follows the current browser’s position with permission. | **Map** |
+| Discover | Gemini can provide suggestions for food, sights, and activities. Named destinations in requests can override the selected stop. Cards include descriptions and optional map links. Guides and Maps search remain available during provider outages. A separately configured Google Places key enables live listings. | **Discover → Get suggestions** |
+| Journal | Add a text memory to a route stop and view it in the shared journal and on the map. | **Memories → Save memory** |
+| Display and install | Light is the default. A persisted theme toggle works across pages, the UI respects reduced motion, and narrow layouts keep expense entry accessible. A web manifest and offline screen support installation in compatible browsers. | **Workspace menu → Switch to dark** or browser **Install app** |
+| Homepage controls | The four morphing layouts open the route, expenses, map, discovery, memories, and settlement. Change the portrait from its menu or reset to the supplied default. The uploaded image stays in your browser. | Homepage portrait menu |
+
+## How the ledger works
+
+### A traveler’s participation has a start and end
+
+The server compares the expense timestamp with every current and previous participation period. A period is inclusive at joining and exclusive at departure. Someone joining on Day 4 is absent from the default split for Day 2. An admin can explicitly include an ineligible traveler in a particular expense. Selected-traveler expenses preserve the saved allocations. An expense set to automatic equal participation adjusts when membership changes, including when a traveler’s departure falls before a future expense. If nobody was active at its timestamp, the payer covers that expense. Closing freezes the final ledger.
+
+### Shares use exact minor units
+
+Money is stored as integers in the currency’s smallest unit. ₹100 split equally three ways becomes ₹33.34, ₹33.33, and ₹33.33. Exact entries must add up to the full amount. Weighted shares use the requested proportions, then award the remaining units to the largest fractional remainders, using stable member IDs for ties. INR, USD, EUR, GBP, AED, SGD, JPY, and KWD are available. Each trip uses a single base currency and does not convert between currencies.
+
+### Settlement simplifies payments across the group
+
+A traveler’s net balance equals their total paid minus their allocated share. Someone who paid a bill and also participated receives their own share as consumption, never as a transfer to themselves. Circular debts cancel in the net calculation. The solver matches exact opposite balances first and searches for the most zero-sum groups among up to 18 remaining balances. Each group can settle independently, minimizing the total transfer count. For larger unmatched groups, a deterministic fallback clears the balances and the report marks that a shorter plan may exist. Money calculations run entirely in Python. Gemini only powers travel discovery.
+
+### Version checks guard against overwritten edits
+
+A trip is stored as a versioned document. Each edit carries the version shown in the form and runs inside a write transaction. The server rejects a stale edit and prompts the editor to review the latest trip before submitting again. A live refresh prompt preserves the form while a traveler is typing. Changes that collide at save time may still need to be re-entered.
+
+## Stack and project structure
+
+| Layer | Implementation |
+| --- | --- |
+| Views and application | Flask and Jinja serve app pages and validate writes. The homepage and workspace use local CSS, fonts, and JavaScript. |
+| Data and public hosting | SQLite persists local development data. Hosted PostgreSQL uses the existing pooled connection. Vercel builds the root Flask entry point and serves assets from `public/static/`. |
+| Authentication and permissions | Passwords and guest PINs are hashed. Hosted account sessions are revocable and use Secure, HTTP-only cookies. Trip membership, admin role, ledger state, and CSRF tokens are checked server-side. |
+| Mapping and suggestions | Leaflet powers the map with bundled geography and optional OpenStreetMap street tiles. Discovery can call Gemini and Google Places from the server. GPS stays in the browser. |
+| QR, sharing, and install | QR artwork is generated within TripSplit without contacting an image service. The installable shell caches static offline assets. Shared expenses, sessions, invite QR responses, and balance routes require the network. |
+
+- [Flask entry point and routes](web/app.py)
+- [Ledger and settlement](web/domain.py)
+- [Accounts and sessions](web/accounts.py)
+- [Storage adapter](web/database.py)
+- [Discovery and map data](web/discovery.py)
+- [Homepage configuration](web/site_config.py)
+- [Project record and evaluation checklist](docs/PROJECT_STATUS.md)
+- [Security review](security_best_practices_report.md)
 
 ## Run locally
 
-From the project root, run the following commands on a machine with Python 3.10 or newer.
+Use Python 3.10 or later from the repository root.
 
 ```bash
 python3 -m venv .venv
@@ -12,64 +96,22 @@ python3 -m venv .venv
 .venv/bin/python -m web.app
 ```
 
-Open [TripSplit on localhost](http://localhost:8000) and choose **Sign in** or select a shape to open a specific tool.
+Open [TripSplit locally](http://localhost:8000). The starter guide and bundled map work with zero provider setup. Demo and regular trip records persist in the local `instance/` directory, or in `TRIPSPLIT_DATA` if you override that directory.
 
-The project name, homepage copy, artwork, tile labels, and animation defaults are editable in one file. [Homepage customization](docs/PROJECT_STATUS.md#customize-the-homepage)
-
-For AI suggestions, set `GEMINI_API_KEY` in the ignored `.env` file beside this README or in the server environment before starting Flask. Set `GEMINI_MODEL` to use a different Gemini model that supports JSON Schema responses. The server keeps the credentials and asks Gemini to select a search category and, where available, a curated venue. With the key unset or the service unavailable, Discover keeps the guide entries and Maps search available. Set `GOOGLE_PLACES_API_KEY` separately to display live place results. [Gemini API keys](https://ai.google.dev/gemini-api/docs/api-key)
-
-## Demo sign-in
-
-Choose **Use Aman** or **Use Riya** to fill in the public demo credentials shown on the form, then select **Sign in**. Open a different browser profile or a private window to use the second account. Aman is the trip admin and Riya is a member. Both accounts share the original Rajasthan trip and five additional IIT Patna itineraries. Open **My trips** from the top-right menu and find **IIT Patna demo trips**. Shared edits appear in both browsers after refresh. **My trips → New demo copy** starts a fresh copy of the original Rajasthan ledger. [Demo itineraries and walkthrough](docs/PROJECT_STATUS.md#iit-patna-demo-trips)
-
-These are public sample profiles. Use sample names and expenses in trips created under them. Sign-in requires no provider configuration. Invites expire after seven days and can be replaced by the trip admin. A signed-in browser session lasts up to 14 days, and **Sign out** revokes it on the server.
-
-## Create an account and invite travelers
-
-Choose **Create account** on the sign-in screen. Use your username and password to reopen the same trips on another device. Create a trip, then open **Members** to copy its invite. Anyone receiving the invite can create their own account or sign in, then confirm **Join trip**. Each traveler has a separate membership and balance.
-
-In **Members**, choose **Leave trip** to end your current participation. Your existing expenses and settlement remain visible. Use a current invite to rejoin with the same account. You keep your previous shares and a new participation period begins. An admin who leaves hands the role to an active traveler. If they are the last active traveler, leaving closes the trip.
-
-The project record maps the problem statement's mandatory criteria to a walkthrough an evaluator can reproduce. [Evaluator checklist](docs/PROJECT_STATUS.md#evaluator-checklist)
-
-## Trip workflows
-
-- Create a trip with a base currency, dates, time zone, origin and destination. Share an invite and track member join and exit times. The admin can update settings and close the ledger.
-- Add, edit, remove or reorder stops. Set each leg's mode, arrival and departure, stay notes, and map coordinates. An offline gazetteer supplies approximate centers for recognized cities. Enter coordinates for a custom pin. Editing the route preserves modes on unchanged adjacent stops. New legs start with car/cab.
-- Enter shared and advance fixed costs using equal or exact shares and see paid, consumed and net balances. A member is included by default from their join instant up to their exit instant. The admin can explicitly override eligibility. Saved allocations persist when membership changes.
-- Use **Map** to inspect spending and memories and browse food, sights, activities, and saved places. Hover or focus a pin for its details and available photo. Tap a pin to open details on a phone. In Discover results, choose **Show recommendations on trip map** to bring the latest search into the map. A place pin uses a known point and an area pin marks the destination. Locate me follows the current browser position with permission. Choose the online OpenStreetMap layer for street detail. [Map recommendations](docs/PROJECT_STATUS.md#map-recommendations)
-- In **Discover**, choose a trip stop, fill in **Another destination**, or name a place in your request. An explicitly filled destination takes priority. A place named in the request overrides the selected stop. Discover displays descriptions and areas on the page, with optional Maps links. Curated guides cover selected destinations such as Sikkim and work during Gemini outages. Gemini can generate labeled ideas for other destinations. An optional Places key adds live listings. Save an idea when its destination matches a stop on your route.
-- Start with a Rajasthan, Sikkim, or Patna route template to get prefilled stops and travel modes. Use expense shortcuts for things like hotel bookings and cab fares. Discover quick searches fill in the request for common interests.
-- Close the trip to lock edits and finalize the paid-versus-share report, daily and category charts, and settlement transfers.
-
-## Accounting and storage
-
-Flask serves Jinja views. Local SQLite or hosted PostgreSQL stores a versioned document per trip and links guest identities or signed-in accounts to trip members. Updates acquire a write transaction and check the submitted version. A stale form displays a conflict message. The database, persistent signed-cookie key, and optional configuration are excluded from version control.
-
-Amounts use integer minor units of the trip currency. Equal splits allocate remainders in stable member ID order. Exact splits must sum to the total. Settlement computes each member's paid amount minus their share and settles exact opposite balances first. Subset dynamic programming minimizes transfers for up to 16 remaining nonzero balances. Larger unmatched groups receive a deterministic plan that clears all balances, with a note that a shorter plan may exist. Settlement transfers are separate from expenses.
-
-## Security and privacy
-
-- Cookie sessions identify visitors. A valid trip invite and confirmation grant membership. The server checks membership on every trip request and checks the admin role for member departures, settings, link replacement, and closing a trip.
-- The server verifies passwords using Werkzeug's scrypt hashing. Regular accounts have their own salted password hash. Successful sign-in rotates the session and CSRF token. The database stores a digest of each account session token. Cookies are HTTP-only and SameSite=Lax. Hosted mode uses Secure, host-only cookies.
-- Each write requires a CSRF token. The app restricts scripts and framing with Content Security Policy, keeps private responses out of HTTP caches, and limits form sizes.
-- Discover sends only travel inputs and its guide context to the recommendation service. Expenses and balances stay on the server. Editing a search keeps its text out of the URL. Live search defaults to 20 searches per browser identity or account and 240 across the app each hour. The saved guide and Maps links still work once the quota is reached. Account creation, password attempts, trip creation, and invite redemption have separate hourly network and installation limits.
-- Locate Me coordinates stay in the browser. Choosing the online basemap loads external tiles for the displayed area.
-
-The [security review](security_best_practices_report.md) records verification and hosting checks. [Flask security guidance](https://flask.palletsprojects.com/en/stable/web-security/)
+See [`.env.example`](.env.example) for optional settings. Put local keys in the ignored `.env` file. `GEMINI_API_KEY` enables AI suggestions, `GEMINI_MODEL` can select another model with structured-response support, and `GOOGLE_PLACES_API_KEY` enables live place listings. API keys and expense records are kept out of the client’s configuration.
 
 ## Deploy to Vercel
 
 ### Use Supabase for PostgreSQL
 
-Create a dedicated Supabase project. In its dashboard choose **Connect → Transaction pooler** and copy the connection URI (port `6543`). Replace the database password placeholder with the URL-encoded password and append `?sslmode=require` or `&sslmode=require` if the URI already has query parameters. Set the resulting URI as `DATABASE_URL` in the Vercel production environment. The bundled Psycopg configuration already disables automatic prepared statements for this pooler. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres) · [Database adapter](web/database.py)
+Create a dedicated Supabase project. In its dashboard choose **Connect → Transaction pooler** and copy the connection URI (port `6543`). Replace the database password placeholder with the URL-encoded password and append `?sslmode=require` or `&sslmode=require` if the URI already has query parameters. Set the resulting URI as `DATABASE_URL` in the Vercel production environment. Encode reserved password characters such as `@` as `%40` before inserting the password into the URI. The bundled Psycopg configuration disables automatic prepared statements for this pooler. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres) · [Database adapter](web/database.py)
 
 Vercel runs the Flask application, including its own account and invite flows. Supabase provides PostgreSQL storage. On a dedicated TripSplit Supabase project, turn off **Enable Data API** in the Data API integration settings. Flask uses its server-side database connection and creates the tables on startup. [Supabase Data API settings](https://supabase.com/docs/guides/api/securing-your-api#disable-the-data-api)
 
 ### Publish the Flask app
 
 1. Import this repository using the **Flask** preset. The root `app.py` exposes the web application. Vercel serves `public/static/` through its CDN. [Flask on Vercel](https://vercel.com/docs/frameworks/backend/flask)
-2. Use the Supabase connection URI above or another hosted PostgreSQL database with TLS. The app initializes the schema on startup. The first successful demo sign-in creates the two accounts and six shared trips. Startup adds missing IIT Patna demos to an existing installation while preserving its existing trips and edits. Your local SQLite trips stay in your local database. [Postgres on Vercel](https://vercel.com/docs/postgres)
+2. Use the Supabase connection URI above or another hosted PostgreSQL database with TLS. The app initializes the schema on startup. Invite, activity, and expense additions use the existing trip record, so an existing deployment can reuse its database and environment variables. The first successful demo sign-in creates the two accounts and six shared trips. Startup adds missing IIT Patna demos to an existing installation while preserving its existing trips and edits. Your local SQLite trips stay in your local database. [Postgres on Vercel](https://vercel.com/docs/postgres)
 3. Choose the stable production domain and add its exact hostname to the environment settings.
 4. Set the production environment variables below in Vercel and redeploy. Keep Preview credentials and data separate if you enable previews.
 
@@ -84,20 +126,32 @@ Vercel runs the Flask application, including its own account and invite flows. S
 
 Hosted mode requires an exact public host, Secure cookies, and a shared database over TLS. Set `TRIPSPLIT_TRUSTED_PROXY_HOPS` only when the deployment has a known proxy chain. It defaults to one for Vercel's documented forwarded headers and zero for local development. Verify demo sign-in in two browsers, shared trip updates, and invite replacement on the production domain. Keep complete invite URLs out of log drains and screenshots. [Vercel forwarded headers](https://vercel.com/docs/headers/request-headers#x-forwarded-for) · [Flask proxy guidance](https://flask.palletsprojects.com/en/stable/deploying/proxy_fix/)
 
-## Configuration and checks
-
-See [.env.example](.env.example) for settings. Flask loads the local `.env` on startup. Values exported by the server environment take precedence. Local SQLite stores trips, quotas, and sessions in `TRIPSPLIT_DATA` and generates an owner-only signing key there. The offline atlas and reference guide work without map or Gemini credentials. Hosted Vercel uses the shared database and signing key configured above.
+## Verification and challenge checklist
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The regression suite checks membership boundaries, exact allocations, rounding, transaction minimization, cross-session access, concurrent route edits, and trip closure. The Rajasthan demo's ₹12,600 comprises ₹11,400 in Jaipur and ₹1,200 in Pushkar. Neha's share is ₹300.
+| Challenge case | What to check |
+| --- | --- |
+| Join mid-trip | Neha is excluded from the earlier Rajasthan costs and included in the Day 4 rental. |
+| Leave early | A future expense excludes the departing traveler, and their past creditor balance remains in settlement. |
+| Partial split | Select a subset and confirm that only those people have shares. |
+| Payer also participates | The payer’s own share is consumed normally and never appears as a self-payment. |
+| Uneven amounts | Check ₹100 among three travelers, then ₹100.01 at weights 2:1:1. Each allocation sums to the entered amount. |
+| Circular debts | Add equal payments in a circle and confirm that matching net balances remove the transfers. |
+| Concurrent edits | Edit the same trip version in two sessions. One save wins and the other session receives a conflict message. |
+| Insert a stop | Put Ajmer between Jaipur and Pushkar. The unchanged Delhi–Jaipur leg preserves its travel mode. |
+| Change a mode | Save a new vehicle for one leg and verify it appears in the other browser. |
 
-[Photograph, font and geographic data credits](public/static/assets/CREDITS.md) · [Leaflet license](public/static/vendor/leaflet-LICENSE)
+[Project verification record](docs/PROJECT_STATUS.md#verification-record) distinguishes live, local, and simulated evidence. Run the checklist in a fresh demo copy or a dedicated test trip.
 
 ## Screenshots
 
-![Animated trip home](docs/home.png)
+| Animated homepage | Rajasthan trip overview |
+| --- | --- |
+| ![TripSplit animated homepage with tool tiles](docs/home.png) | ![Rajasthan trip overview with itinerary metrics](docs/overview.png) |
 
-![Rajasthan trip overview](docs/overview.png)
+## Credits
+
+The homepage motion draws from the [portfolio reference](https://github.com/mantrakhandelwaljee-lgtm/personal-portfolio) with the design owner’s permission. The [feature comparison reference](https://github.com/BanothSidharth/tripsplit-h2s) informed the workflow checklist. TripSplit implements those workflows in its own Flask application and interface. [Asset and map credits](public/static/assets/CREDITS.md) · [Leaflet license](public/static/vendor/leaflet-LICENSE)

@@ -51,10 +51,51 @@ class AccountingTests(unittest.TestCase):
         self.assertFalse(any(net.values()))
 
     def test_large_unmatched_group_flags_bounded_fallback(self):
-        net = {**dict.fromkeys(range(16), -1), 16: 16}
+        net = {**dict.fromkeys(range(18), -1), 18: 18}
         payments, optimal = d.settlement(net)
         self.assertFalse(optimal)
-        self.assertEqual(sum(amount for _, _, amount in payments), 16)
+        self.assertEqual(sum(amount for _, _, amount in payments), 18)
+
+    def test_eighteen_balances_split_into_six_zero_sum_groups(self):
+        pairs = [(7, 22), (14, 25), (24, 16), (23, 11), (27, 7), (6, 26)]
+        net = dict(enumerate(balance for a, b in pairs for balance in (-a, -b, a + b)))
+        payments, optimal = d.settlement(net)
+        self.assertTrue(optimal)
+        self.assertEqual(len(payments), 12)
+        for debtor, creditor, units in payments:
+            net[debtor] += units
+            net[creditor] -= units
+        self.assertFalse(any(net.values()))
+
+    def test_weighted_splits_round_to_the_total(self):
+        trip = d.demo()
+        a, b, c = (m['id'] for m in trip['members'][:3])
+        form = MultiDict(dict(when='2026-12-02T12:00', amount='100.01', payer=a, category='Food',
+                              title='Lunch', split='Shares'))
+        form.setlist('participants', [a,b,c])
+        form['weight_'+a] = '2'
+        expense = d.add_expense(trip, a, form)
+        self.assertEqual(expense['shares'], {a:5001,b:2500,c:2500})
+        form['weight_'+a] = '0'
+        with self.assertRaisesRegex(ValueError, 'whole-number weights'):
+            d.add_expense(trip, a, form)
+
+    def test_automatic_splits_follow_departure_and_close(self):
+        trip = d.demo()
+        owner, leaver = trip['members'][:2]
+        form = MultiDict(dict(when='2026-12-05T12:00', amount='100', payer=owner['id'], category='Food',
+                              title='Future lunch', split='Equal', audience='auto'))
+        automatic = d.add_expense(trip, owner['id'], form)
+        self.assertIn(leaver['id'], automatic['shares'])
+        leaver['left'] = '2026-12-05T00:00:00+00:00'
+        d.refresh_automatic_expenses(trip)
+        self.assertNotIn(leaver['id'], automatic['shares'])
+        self.assertIn(leaver['id'], trip['expenses'][0]['shares'])
+        self.assertEqual(sum(automatic['shares'].values()), 10000)
+        trip['closed'] = d.now()
+        leaver['left'] = ''
+        d.refresh_automatic_expenses(trip)
+        self.assertNotIn(leaver['id'], automatic['shares'])
 
     def test_membership_and_rounding(self):
         t=d.demo()

@@ -4,16 +4,18 @@ from pathlib import Path
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from functools import lru_cache
-from secrets import token_hex
+from secrets import choice, token_hex
+import re
 from zoneinfo import ZoneInfo
 
 from .travel_data import TRIP_PRESETS
 
 MODES = ('Car/cab', 'Bus', 'Train', 'Flight', 'Bike/two-wheeler', 'Walking')
 CATEGORIES = ('Stay', 'Food', 'Transport', 'Activities', 'Shopping', 'Other')
-PRECISION = {'INR': 2, 'USD': 2, 'EUR': 2, 'GBP': 2, 'JPY': 0, 'KWD': 3}
-SYMBOLS = dict(zip(PRECISION, ('₹', '$', '€', '£', '¥', 'KD ')))
+PRECISION = {'INR': 2, 'USD': 2, 'EUR': 2, 'GBP': 2, 'JPY': 0, 'KWD': 3, 'AED': 2, 'SGD': 2}
+SYMBOLS = dict(zip(PRECISION, ('₹', '$', '€', '£', '¥', 'KD ', 'AED ', 'S$')))
+INVITE_ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'
+INVITE_PATTERN = rf'(?:[{INVITE_ALPHABET}]{{12}}|[a-f0-9]{{24}})'
 COORDS = {'delhi': (28.6139,77.209), 'jaipur': (26.9124,75.7873), 'ajmer': (26.4499,74.6399), 'pushkar': (26.49,74.55), 'udaipur': (24.5854,73.7125),
           'siliguri': (26.72, 88.43), 'gangtok': (27.3183, 88.62), 'pelling': (27.3028, 88.2344),
           'ravangla': (27.3075, 88.363), 'nalanda': (25.136, 85.446), 'rajgir': (25.03, 85.42),
@@ -25,6 +27,9 @@ COORDS = {**json.loads(Path(__file__).with_name('cities.json').read_text()), **C
 
 def uid():
     return token_hex(12)
+
+def invite_code():
+    return ''.join(choice(INVITE_ALPHABET) for _ in range(12))
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
@@ -56,7 +61,7 @@ def new_trip(name, owner, origin, destination, start, end, currency, zone):
     ZoneInfo(zone)
     first, last = stop(origin), stop(destination)
     return dict(id=uid(), name=required(name,'a trip name'), currency=currency, zone=zone, start=start, end=end,
-                admin=owner['id'], invite=uid(), closed=False, version=1, members=[owner], stops=[first,last],
+                admin=owner['id'], invite=invite_code(), closed=False, version=1, members=[owner], stops=[first,last],
                 modes=[MODES[0]], archived=[], expenses=[], memories=[])
 
 def trip_from_form(form, owner):
@@ -101,6 +106,9 @@ def format_money(units, currency):
     digits = PRECISION[currency]
     return f'{SYMBOLS[currency]}{Decimal(units).scaleb(-digits):,.{digits}f}'
 
+def money_input(units, currency):
+    return str(Decimal(units).scaleb(-PRECISION[currency]))
+
 def membership_periods(member):
     return [*member.get('past_memberships', ()), (member['joined'], member['left'])]
 
@@ -113,16 +121,36 @@ def rejoin(member, when):
     member.setdefault('past_memberships', []).append((member['joined'], member['left']))
     member.update(joined=when, left='')
 
-def add_expense(trip, actor, form):
+def equal_shares(amount, participants):
+    participants = sorted(participants)
+    base, extra = divmod(amount, len(participants))
+    return {member: base + (index < extra) for index, member in enumerate(participants)}
+
+
+def refresh_automatic_expenses(trip):
+    if trip['closed']:
+        return
+    for expense in trip['expenses']:
+        if expense.get('audience') == 'auto':
+            eligible_members = [member['id'] for member in trip['members'] if eligible(member, expense['when'])]
+            expense['shares'] = equal_shares(expense['amount'], eligible_members or [expense['payer']])
+
+
+def add_expense(trip, actor, form, existing=None):
     when = instant(form['when'],trip['zone'])
     amount = money(form['amount'],trip['currency'])
     selected = sorted(set(form.getlist('participants')))
     people = {m['id']:m for m in trip['members']}
+    audience = 'auto' if form.get('audience') == 'auto' else 'selected'
+    if audience == 'auto':
+        if form['split'] != 'Equal':
+            raise ValueError('Automatic participation requires an equal split.')
+        selected = [i for i, member in people.items() if eligible(member, when)] or [form['payer']]
     if not amount or not selected:
         raise ValueError('Enter a positive amount and select participants.')
     if form['payer'] not in people or set(selected) - people.keys() or form['category'] not in CATEGORIES:
         raise ValueError('Choose trip members and an expense category.')
-    override = any(not eligible(people[i],when) for i in selected)
+    override = audience == 'selected' and any(not eligible(people[i],when) for i in selected)
     if override and (actor != trip['admin'] or not form.get('override')):
         raise ValueError('These participants were outside the trip at that time. An admin can confirm an override.')
     if form['split'] == 'Exact':
@@ -130,15 +158,38 @@ def add_expense(trip, actor, form):
         if sum(shares.values()) != amount:
             raise ValueError('Exact shares must add up to the expense total.')
     elif form['split'] == 'Equal':
-        base, extra = divmod(amount,len(selected))
-        shares = {i:base + (j < extra) for j,i in enumerate(selected)}
+        shares = equal_shares(amount, selected)
+    elif form['split'] == 'Shares':
+        weights = {i: form.get('weight_'+i, '1') for i in selected}
+        if any(not re.fullmatch(r'[1-9][0-9]{0,3}|10000', value) for value in weights.values()):
+            raise ValueError('Enter whole-number weights from 1 to 10000.')
+        total_weight = sum(map(int, weights.values()))
+        portions = {i: divmod(amount * int(weights[i]), total_weight) for i in selected}
+        shares = {i: part for i, (part, _) in portions.items()}
+        remainder = amount - sum(shares.values())
+        for i in sorted(selected, key=lambda i: (-portions[i][1], i))[:remainder]:
+            shares[i] += 1
     else:
-        raise ValueError('Choose Equal or Exact.')
+        raise ValueError('Choose Equal, Exact, or Shares.')
     location = form.get('stop','')
-    if location and location not in {s['id'] for s in trip['stops']}:
+    if location and location not in {s['id'] for s in trip['stops']} and not (existing and existing['stop'] == location):
         raise ValueError('Select an existing stop.')
-    trip['expenses'].append(dict(id=uid(),title=required(form['title'],'an expense title'), amount=amount, when=when,
-        category=form['category'], payer=form['payer'], shares=shares, stop=location, fixed=bool(form.get('fixed')), override=override))
+    expense = dict(id=existing['id'] if existing else uid(), title=required(form['title'],'an expense title'),
+        amount=amount, when=when, category=form['category'], payer=form['payer'], shares=shares, stop=location,
+        fixed=bool(form.get('fixed')), override=override, split=form['split'], audience=audience,
+        notes=(form.get('notes') or '').strip()[:600], author=existing.get('author', actor) if existing else actor)
+    if form['split'] == 'Shares':
+        expense['weights'] = {i: int(weight) for i, weight in weights.items()}
+    if existing is None:
+        trip['expenses'].append(expense)
+    else:
+        trip['expenses'][trip['expenses'].index(existing)] = expense
+    return expense
+
+def record_activity(trip, actor, description):
+    events = trip.setdefault('activity', [])
+    events.append(dict(actor=actor, text=description, when=now()))
+    del events[:-200]
 
 def report(trip):
     paid, used, categories, days, places = (Counter() for _ in range(5))
@@ -180,21 +231,28 @@ def settlement(net):
             remaining = {i:v for i,v in remaining.items() if v}
         return payments
 
-    if len(people) > 16:
+    if len(people) > 18:
         return result + match(people), False
     # Maximize disjoint zero-sum groups using the best ordering of each subset.
     sums = [0] * (1 << len(people))
+    counts = bytearray(len(sums))
+    chosen = bytearray(len(sums))
     for mask in range(1,len(sums)):
         bit = mask & -mask
         sums[mask] = sums[mask ^ bit] + net[people[bit.bit_length()-1]]
-    @lru_cache(None)
-    def best(mask):
-        if not mask:
-            return (0,0)
-        return max((best(mask ^ (1 << i))[0] + (sums[mask] == 0), i) for i in range(len(people)) if mask & (1 << i))
+        available = mask
+        best = -1
+        while available:
+            bit = available & -available
+            count = counts[mask ^ bit]
+            if count >= best:
+                best = count
+                chosen[mask] = bit.bit_length() - 1
+            available ^= bit
+        counts[mask] = best + (sums[mask] == 0)
     mask, group = len(sums)-1, []
     while mask:
-        i = best(mask)[1]
+        i = chosen[mask]
         group.append(people[i])
         mask ^= 1 << i
         if sums[mask] == 0:

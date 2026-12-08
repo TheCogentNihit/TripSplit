@@ -11,12 +11,11 @@
     {% endmacro %}
     <div class="title-line">
       <h2>Your trips</h2>
-      {% if g.account %}
-        <form method="post" action="{{url_for('create')}}">
-          <input type="hidden" name="csrf" value="{{session.csrf}}">
-          <button name="demo" value="1">New demo copy</button>
-        </form>
-      {% endif %}
+      <a class="button" href="{{url_for('join_by_code')}}">Join by code</a>
+      <form method="post" action="{{url_for('create')}}">
+        <input type="hidden" name="csrf" value="{{session.csrf}}">
+        <button name="demo" value="1">New demo copy</button>
+      </form>
       {% if trips or campus_demos %}
         <a class="button" href="#create">Create trip</a>
       {% endif %}

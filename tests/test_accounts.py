@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -43,6 +44,53 @@ class AccountTests(unittest.TestCase):
             "csrf": self.csrf(client), "username": name, "display": name.capitalize(),
             "password": password, "confirm": password, **overrides,
         })
+
+    def test_invite_code_qr_and_guest_seat_recovery(self):
+        owner, first_device, second_device = (server.app.test_client() for _ in range(3))
+        trip_path = owner.post('/create', data={'csrf': self.csrf(owner), 'demo':'1'}).location.split('?')[0]
+        members = owner.get(trip_path + '?tab=Members')
+        code = re.search(r'id="invite-code" readonly value="([^"]+)"', members.text)[1]
+        self.assertEqual(len(code.replace('-', '')), 12)
+        self.assertEqual(first_device.get(trip_path + '/invite.svg').status_code, 404)
+        qr = owner.get(trip_path + '/invite.svg')
+        self.assertEqual(qr.mimetype, 'image/svg+xml')
+        self.assertIn(b'<path', qr.data)
+        self.assertEqual(qr.headers['Cache-Control'], 'no-store')
+        invite = first_device.post('/join', data={'csrf': self.csrf(first_device), 'code':code}).location
+        fields = dict(display='Guest traveler', pin='739014')
+        self.assertEqual(first_device.post(invite, data={'csrf':self.csrf(first_device), 'seat':'new', **fields}).location,
+                         trip_path + '?tab=Overview')
+        wrong = second_device.post(invite, data={'csrf':self.csrf(second_device), 'seat':'return', **{**fields, 'pin':'099999'}})
+        self.assertEqual(wrong.location, invite)
+        self.assertEqual(second_device.get(trip_path).status_code, 404)
+        self.assertEqual(second_device.post(invite, data={'csrf':self.csrf(second_device), 'seat':'return', **fields}).location,
+                         trip_path + '?tab=Overview')
+        page = second_device.get(trip_path + '?tab=Activity')
+        self.assertIn('Opened their guest seat', page.text)
+        with closing(server.db()) as con:
+            trip = json.loads(con.execute('SELECT data FROM trips').fetchone()[0])
+        self.assertEqual(sum(m['name'] == fields['display'] for m in trip['members']), 1)
+        version = owner.get(trip_path + '/version').json['version']
+        owner.post(trip_path + '/update', data={'csrf':self.csrf(owner), 'version':version, 'action':'rotate-invite'})
+        self.assertEqual(server.app.test_client().get(invite).status_code, 404)
+
+    def test_settlement_upi_is_payer_specific_and_csv_is_member_only(self):
+        owner, payer, outsider = (server.app.test_client() for _ in range(3))
+        trip_path = self.login(owner).location.split('?')[0]
+        self.assertEqual(self.login(payer, index=1).location.split('?')[0], trip_path)
+        with closing(server.db()) as con:
+            trip = json.loads(con.execute('SELECT data FROM trips WHERE id=?', (trip_path.rsplit('/',1)[1],)).fetchone()[0])
+        owner.post(trip_path + '/update', data={
+            'csrf': self.csrf(owner), 'version': trip['version'], 'action': 'member-details',
+            'member': trip['admin'], 'display': 'Aman Sharma', 'upi': 'aman@example',
+        })
+        self.assertNotIn('upi://pay?', owner.get(trip_path + '?tab=Settlement').text)
+        self.assertIn('pn=Aman%20Sharma', payer.get(trip_path + '?tab=Settlement').text)
+        csv = payer.get(trip_path + '/expenses.csv')
+        self.assertEqual(csv.mimetype, 'text/csv')
+        self.assertIn('Jaipur hotel', csv.text)
+        self.assertEqual(outsider.get(trip_path + '/expenses.csv').status_code, 404)
+        self.assertEqual(outsider.get(trip_path + '/version').status_code, 404)
 
     def test_regular_trip_invites_and_membership_periods(self):
         admin = server.app.test_client()

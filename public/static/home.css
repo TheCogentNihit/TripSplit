@@ -321,3 +321,13 @@ button { cursor: pointer; }
   .landing-menu .landing-motion { display: none; }
   *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
 }
+
+[data-display-theme="dark"] { color-scheme: dark; background: #171920; color: #f4f2eb; }
+[data-display-theme="dark"] :is(.landing-menu nav, .login-card, .login-profile) { background: #22252f; color: #f4f2eb; }
+[data-display-theme="dark"] .landing-menu nav :is(a, button):hover { background: #333847; }
+[data-display-theme="dark"] .landing-menu nav :is(a, button) { color: inherit; }
+[data-display-theme="dark"] .landing-name,
+[data-display-theme="dark"] .landing-caption { color: #f4f2eb; }
+[data-display-theme="dark"] .login-card p { color: #c0bfc5; }
+[data-display-theme="dark"] .login-form input:not([type="hidden"]) { background: #171920; color: #f4f2eb; }
+[data-display-theme="dark"] .login-form .login-error { color: #ff9eb0; }

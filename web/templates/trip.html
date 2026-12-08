@@ -7,7 +7,7 @@
 {% macro stop_select() %}<label>Stop<select name="stop" required>{% for s in t.stops %}<option value="{{s.id}}" {% if active_stop==s.id %}selected{% endif %}>{{s.name}}</option>{% endfor %}</select></label>{% endmacro %}
 {% set post=url_for('update',tid=t.id) %}
 {% block body %}
-{% set section_marks = {'Overview':'◒', 'Route':'•••', 'Expenses':'₹', 'Map':'◎', 'Discover':'✦', 'Memories':'✿', 'Members':'◉', 'Settlement':'='} %}
+{% set section_marks = {'Overview':'◒', 'Route':'•••', 'Expenses':'₹', 'Map':'◎', 'Discover':'✦', 'Memories':'✿', 'Members':'◉', 'Settlement':'=', 'Activity':'↻'} %}
 <div class="workspace">
   <aside class="trip-sidebar">
     <a class="back" href="{{url_for('library')}}">All trips</a>
@@ -20,7 +20,8 @@
     </nav>
     <div class="traveler"><span class="avatar" aria-hidden="true">{{people[actor].name[:2]|upper}}</span><span><strong>{{people[actor].name}}</strong><small>{{'Admin' if actor==t.admin else 'Member'}}</small></span></div>
   </aside>
-  <main class="content">
+  <main class="content" data-trip-version="{{t.version}}" data-sync-url="{{url_for('trip_version', tid=t.id)}}" data-trip-section="{{section}}">
+    <p class="notice sync-notice" data-sync-notice hidden role="status">This trip has new changes. <button type="button" data-reload>Refresh when ready</button></p>
     <header class="trip-heading">
       <span class="section-mark" aria-hidden="true">{{section_marks[section]}}</span>
       <div class="title-line">
@@ -28,8 +29,18 @@
         <span class="status">{{'Closed' if t.closed else 'Demo trip' if t.demo else 'Open trip'}}</span>
       </div>
     </header>
+    {% if writable and invite_active and section != 'Members' %}
+      <a class="button" href="{{url_for('workspace',tid=t.id,tab='Members')}}#invite-tools">Invite travelers</a>
+    {% endif %}
+    {% if section == 'Overview' and t.demo and not t.demo_collection %}
+      <p class="panel">This is a separate Rajasthan demo. <a href="{{url_for('library', _anchor='create')}}">Create a real trip</a></p>
+    {% endif %}
 {% if section=='Overview' %}
 <p class="lead">{{t.stops[0].name}} to {{t.stops[-1].name}} · {{t.start}} — {{t.end}}</p>
+<div class="trip-progress">
+  <label for="trip-progress">Trip dates · {{elapsed_trip_days}} of {{trip_days}} days reached</label>
+  <progress id="trip-progress" max="{{trip_days}}" value="{{elapsed_trip_days}}"></progress>
+</div>
 {% if t.stops|selectattr('name','equalto','Jaipur')|list %}<figure class="cover"><img src="/static/assets/jaipur.jpg" alt="Hawa Mahal in Jaipur"><figcaption>Hawa Mahal, Jaipur · <a href="/static/assets/CREDITS.md">Photo credit</a></figcaption></figure>{% endif %}
 <div class="metrics">{% for label,val,target in [('Trip spend',money(stats.total),'Expenses'),('Route stops',t.stops|length,'Route'),('Travelers',t.members|length,'Members')] %}<a href="{{url_for('workspace',tid=t.id,tab=target)}}"><span>{{label}}</span><strong>{{val}}</strong></a>{% endfor %}</div>
 <section class="balance-card">
@@ -48,19 +59,62 @@
 {% elif section=='Expenses' %}
 <p class="lead">{{money(stats.total)}} across {{t.expenses|length}} expenses</p>
 {% if writable %}
+<a class="button primary mobile-expense-action" href="#entry">Add expense</a>
 <div class="quick-line expense-quick" hidden>
   <span>Quick add</span>
   {% for title, category, fixed in expense_presets %}
     <button type="button" data-expense-preset data-title="{{title}}" data-category="{{category}}" data-fixed="{{1 if fixed else 0}}">{{title}}</button>
   {% endfor %}
 </div>
-<details class="panel" id="entry" {% if not t.expenses %}open{% endif %}><summary>Add expense</summary><form action="{{post}}" method="post" class="fields" id="expense-form" data-precision="{{precision}}" data-currency="{{t.currency}}" data-zone="{{t.zone}}">{{fields('expense')}}
-<label>Title<input name="title" required></label><label>Amount ({{t.currency}})<input type="number" step="{{10**(-precision)}}" min="{{10**(-precision)}}" name="amount" required></label>
-<label>Expense time ({{t.zone}})<input type="datetime-local" step="1" name="when" value="{{current}}" required></label><label>Category<select name="category">{% for c in categories %}<option>{{c}}</option>{% endfor %}</select></label><label>Paid by<select name="payer">{% for m in t.members %}<option value="{{m.id}}" {% if m.id==actor %}selected{% endif %}>{{m.name}}</option>{% endfor %}</select></label>
-<label>Location<select name="stop"><option value="">Unassigned</option>{% for s in t.stops %}<option value="{{s.id}}" {% if s.id==active_stop %}selected{% endif %}>{{s.name}}</option>{% endfor %}</select></label>
-<label>Split<select name="split"><option>Equal</option><option>Exact</option></select></label><fieldset class="wide"><legend>Participants</legend>{% for m in t.members %}<div class="participant"><label><input type="checkbox" name="participants" value="{{m.id}}" data-periods="{{expense_periods(m)|tojson|forceescape}}">{{m.name}}</label><label class="exact" hidden>Exact share<input type="number" step="{{10**(-precision)}}" min="0" name="exact_{{m.id}}"></label></div>{% endfor %}</fieldset>
-{% if actor==t.admin %}<label class="check wide"><input type="checkbox" name="override">Include selected members outside their participation dates</label>{% endif %}<label class="check wide"><input type="checkbox" name="fixed">Fixed cost booked in advance</label><output class="wide split-preview" aria-live="polite"></output><button class="primary">Save expense</button></form></details>{% endif %}
-{% for e in t.expenses|sort(attribute='when',reverse=true) %}<article class="ledger cat-{{e.category|lower}}"><div><span class="category-badge">{{e.category}}</span><h2>{{e.title}}</h2><p>{{stops[e.stop].name if e.stop else 'Unassigned'}} · {{local(e.when)}}{% if e.fixed %} · Fixed cost{% endif %}</p></div><div><strong class="ledger-amount">{{money(e.amount)}}</strong><p>Paid by {{people[e.payer].name}}</p></div><details class="wide"><summary>View split</summary>{% for id,amt in e.shares.items() %}<p>{{people[id].name}} · {{money(amt)}}</p>{% endfor %}</details></article>{% else %}<p>Add the first expense to start the shared ledger.</p>{% endfor %}
+{% macro expense_editor(e=none) %}
+<form action="{{post}}" method="post" class="fields expense-form" {% if not e %}id="expense-form"{% endif %}
+      data-edit-expense="{{1 if e else 0}}" data-precision="{{precision}}" data-currency="{{t.currency}}">
+  {{fields('edit-expense' if e else 'expense')}}
+  {% if e %}<input type="hidden" name="id" value="{{e.id}}">{% endif %}
+  <label>Title<input name="title" value="{{e.title if e else ''}}" required></label>
+  <label>Amount ({{t.currency}})<input type="number" step="{{10**(-precision)}}" min="{{10**(-precision)}}" name="amount" value="{{currency_text(e.amount) if e else ''}}" required></label>
+  <label>Expense time ({{t.zone}})<input type="datetime-local" step="1" name="when" value="{{local(e.when)|replace(' ','T') if e else current}}" required></label>
+  <label>Category<select name="category">{% for c in categories %}<option {{'selected' if e and c == e.category else ''}}>{{c}}</option>{% endfor %}</select></label>
+  <label>Paid by<select name="payer">{% for m in t.members %}<option value="{{m.id}}" {% if m.id==(e.payer if e else actor) %}selected{% endif %}>{{m.name}}</option>{% endfor %}</select></label>
+  <label>Location<select name="stop"><option value="">Unassigned</option>{% for s in t.stops %}<option value="{{s.id}}" {% if s.id==(e.stop if e else active_stop) %}selected{% endif %}>{{s.name}}</option>{% endfor %}
+    {% if e and e.stop and stops[e.stop] not in t.stops %}<option value="{{e.stop}}" selected>{{stops[e.stop].name}} (archived)</option>{% endif %}</select></label>
+  <label>Split<select name="split">{% for mode in ('Equal','Exact','Shares') %}<option {{'selected' if e and mode == e.get('split', 'Exact') else ''}}>{{mode}}</option>{% endfor %}</select></label>
+  <input type="hidden" name="split" value="Equal" data-auto-split disabled>
+  <label>Audience<select name="audience"><option value="selected">Selected travelers</option>
+    <option value="auto" {{'selected' if e and e.audience == 'auto' else ''}}>Automatically include active travelers (equal only)</option></select></label>
+  <fieldset class="wide"><legend>Participants</legend>
+    {% for m in t.members %}
+      <div class="participant">
+        <label><input type="checkbox" name="participants" value="{{m.id}}" data-periods="{{expense_periods(m)|tojson|forceescape}}" {% if (e and m.id in e.shares) or (not e and m.id in eligible_now) %}checked{% endif %}>{{m.name}}</label>
+        <label class="exact">Exact share<input type="number" step="{{10**(-precision)}}" min="0" name="exact_{{m.id}}" value="{{currency_text(e.shares[m.id]) if e and m.id in e.shares else ''}}"></label>
+        <label class="weight">Weight<input type="number" min="1" max="10000" step="1" name="weight_{{m.id}}" value="{{e.get('weights', {}).get(m.id, 1) if e else 1}}"></label>
+      </div>
+    {% endfor %}
+  </fieldset>
+  {% if actor==t.admin %}<label class="check wide"><input type="checkbox" name="override" {{'checked' if e and e.override else ''}}>Include selected members outside their participation dates</label>{% endif %}
+  <label class="check wide"><input type="checkbox" name="fixed" {{'checked' if e and e.fixed else ''}}>Fixed cost booked in advance</label>
+  <label class="wide">Notes <textarea name="notes" maxlength="600">{{e.notes or '' if e else ''}}</textarea></label>
+  <output class="wide split-preview" aria-live="polite"></output>
+  <button class="primary">{{'Save changes' if e else 'Save expense'}}</button>
+</form>
+{% endmacro %}
+<details class="panel" id="entry" {% if not t.expenses %}open{% endif %}><summary>Add expense</summary>{{expense_editor()}}</details>{% endif %}
+{% for e in t.expenses|sort(attribute='when',reverse=true) %}
+  <article class="ledger cat-{{e.category|lower}}">
+    <div><span class="category-badge">{{e.category}}</span><h2>{{e.title}}</h2><p>{{stops[e.stop].name if e.stop else 'Unassigned'}} · {{local(e.when)}}{% if e.fixed %} · Fixed cost{% endif %}{% if e.override %} · Admin override{% endif %}{% if e.audience=='auto' %} · Automatic attendance{% endif %}</p>{% if e.notes %}<p>{{e.notes}}</p>{% endif %}</div>
+    <div><strong class="ledger-amount">{{money(e.amount)}}</strong><p>Paid by {{people[e.payer].name}}</p></div>
+    <details class="wide"><summary>View split</summary>{% for id,amt in e.shares.items() %}<p>{{people[id].name}} · {{money(amt)}}</p>{% endfor %}</details>
+    {% if writable and (actor==t.admin or actor==e.get('author',e.payer)) %}
+      {% if e.id==edit_expense_id %}
+      <details class="wide" id="edit-expense" open><summary>Edit expense</summary>{{expense_editor(e)}}
+        <details><summary>Remove expense</summary><form action="{{post}}" method="post">{{fields('delete-expense')}}<input type="hidden" name="id" value="{{e.id}}"><button>Confirm removal</button></form></details>
+      </details>
+      {% else %}
+        <a class="wide" href="{{url_for('workspace', tid=t.id, tab='Expenses', edit=e.id)}}#edit-expense">Edit expense</a>
+      {% endif %}
+    {% endif %}
+  </article>
+{% else %}<p>Add the first expense to start the shared ledger.</p>{% endfor %}
 {% elif section=='Map' %}
 <div class="map-explore">
   <section class="map-card">
@@ -143,31 +197,72 @@
 </div>
 {% elif section=='Members' %}
 {% if writable %}
-  <div class="panel invite-card">
+  <div class="panel invite-card" id="invite-tools">
     {% if invite_active %}
+      <h2 class="wide">Invite travelers</h2>
+      <label>Join code<input id="invite-code" readonly value="{{display_code}}"></label>
+      <button class="button" type="button" data-copy="#invite-code">Copy join code</button>
       <label>Invite link<input readonly value="{{url_for('join',code=t.invite,_external=true)}}" id="invite" data-path="{{url_for('join',code=t.invite)}}"></label>
-      <button data-copy class="primary">Copy invite link</button>
+      <button class="primary" type="button" data-copy="#invite">Copy invite link</button>
+      <details class="wide invite-qr">
+        <summary>Show QR code</summary>
+        <img src="{{url_for('invite_qr',tid=t.id)}}" alt="Scannable QR code for this trip invite" loading="lazy" width="192" height="192">
+        <p>Scan with a phone camera or enter the code on <a href="{{url_for('join_by_code')}}">Join by code</a>.</p>
+      </details>
       <p>Expires {{local(invite_expires)}} ({{t.zone}})</p>
     {% else %}
-      <p>This invite expired. {{'Generate a new link to invite more people.' if actor==t.admin else 'Ask the trip admin for a fresh link.'}}</p>
+      <p>This invite expired. {{'Generate a new invite to add more people.' if actor==t.admin else 'Ask the trip admin for a fresh invite.'}}</p>
     {% endif %}
     {% if actor==t.admin %}
       <details {% if not invite_active %}open{% endif %}>
         <summary>Replace invite link</summary>
-        <p>People who have already joined keep access. The old link stops accepting new members.</p>
+        <p>People who have already joined keep access. The previous link, code, and QR stop accepting new members.</p>
         <form method="post" action="{{post}}">{{fields('rotate-invite')}}<button>Generate new link</button></form>
       </details>
     {% endif %}
   </div>
 {% endif %}
+{% if not g.account and people[actor].guest_pin and (t.demo or t.guest_seats) %}
+<form method="post" action="{{url_for('switch_guest', tid=t.id)}}">
+  <input type="hidden" name="csrf" value="{{session.csrf}}">
+  <button>Switch guest seat</button>
+</form>
+{% endif %}
 <div class="member-grid">{% for m in t.members %}<article class="row member-card">
   <div class="traveler"><span class="avatar" aria-hidden="true">{{m.name[:2]|upper}}</span><div><strong>{{m.name}}</strong><small>{{'Admin' if m.id==t.admin else 'Member'}}</small></div></div>
   <p>Joined {{local(m.joined)}}{% if m.left %} · Departure {{local(m.left)}}{% endif %}</p>
+  <p>Paid {{money(stats.paid[m.id])}} · Share {{money(stats.used[m.id])}} · Balance {{money(stats.net[m.id])}}</p>
+  {% if m.upi %}
+    <p><code id="upi-{{m.id}}">{{m.upi}}</code> <button class="button" type="button" data-copy="#upi-{{m.id}}">Copy UPI ID</button></p>
+  {% endif %}
   {% if m.past_memberships %}
     <details><summary>Previous participation</summary><ul>{% for joined, left in m.past_memberships %}<li>{{local(joined)}} — {{local(left)}}</li>{% endfor %}</ul></details>
   {% endif %}
-{% if writable and actor==t.admin and m.id!=actor %}<details><summary>Set departure</summary><form class="inline" action="{{post}}" method="post">{{fields('leave')}}<input type="hidden" name="member" value="{{m.id}}"><label>Departure time<input type="datetime-local" name="left" required></label><button>Save departure</button></form></details>{% endif %}</article>{% endfor %}</div>
-{% if writable and actor==t.admin %}<details class="panel"><summary>Trip settings</summary><form class="fields" method="post" action="{{post}}">{{fields('settings')}}<label>Trip name<input required name="name" value="{{t.name}}"></label><label>Start date<input type="date" name="start" required value="{{t.start}}"></label><label>End date<input type="date" name="end" required value="{{t.end}}"></label><button>Save settings</button></form></details>{% endif %}
+  {% if writable and (actor==m.id or actor==t.admin) %}
+    <details><summary>Edit member details</summary>
+      <form class="fields" action="{{post}}" method="post">{{fields('member-details')}}<input type="hidden" name="member" value="{{m.id}}">
+        <label>Display name<input name="display" value="{{m.name}}" maxlength="60" required></label>
+        {% if t.currency=='INR' %}<label>UPI ID<input name="upi" value="{{m.upi or ''}}" placeholder="name@bank"></label>{% endif %}
+        {% if not g.account and actor==m.id and (t.demo or t.guest_seats) %}
+          <label>Set or change your six-digit guest PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="new-password"></label>
+        {% endif %}
+        <button>Save member</button>
+      </form>
+    </details>
+  {% endif %}
+  {% if writable and actor==t.admin and m.id!=actor %}
+    <details><summary>Set departure or remove</summary>
+      <form class="inline" action="{{post}}" method="post">{{fields('leave')}}<input type="hidden" name="member" value="{{m.id}}">
+        <label>Departure time<input type="datetime-local" name="left" value="{{local(m.left)|replace(' ','T') if m.left else ''}}" required></label>
+        <button>Save departure</button>
+      </form>
+      <form class="inline" action="{{post}}" method="post">{{fields('leave')}}<input type="hidden" name="member" value="{{m.id}}"><button>Mark inactive now</button></form>
+    </details>
+  {% endif %}
+</article>{% endfor %}</div>
+{% if writable and actor==t.admin %}<details class="panel"><summary>Trip settings</summary><form class="fields" method="post" action="{{post}}">{{fields('settings')}}<label>Trip name<input required name="name" value="{{t.name}}"></label><label>Start date<input type="date" name="start" required value="{{t.start}}"></label><label>End date<input type="date" name="end" required value="{{t.end}}"></label>{% if not t.demo %}
+  <label>Allow guests with a PIN<select name="guest_seats"><option value="0">No, require an account</option><option value="1" {{'selected' if t.guest_seats else ''}}>Yes, allow PIN seats</option></select></label>
+  {% endif %}<button>Save settings</button></form></details>{% endif %}
 {% if not t.demo and not t.closed %}
   {% if writable %}
     <details class="panel">
@@ -195,9 +290,23 @@
 {% elif section=='Settlement' %}
 <div class="settlement-total"><span>Total trip cost</span><strong>{{money(stats.total)}}</strong></div>
 <div class="tablewrap settlement-table"><table><thead><tr><th scope="col">Member</th><th scope="col">Paid</th><th scope="col">Share</th><th scope="col">Balance</th></tr></thead><tbody>{% for m in t.members %}<tr><th scope="row">{{m.name}}</th><td>{{money(stats.paid[m.id])}}</td><td>{{money(stats.used[m.id])}}</td><td>{{money(stats.net[m.id])}}</td></tr>{% endfor %}</tbody></table></div>
-<h2>{{'Final transfers' if t.closed else 'Suggested transfers'}}</h2>
+<div class="title-line list-title"><h2>{{'Final transfers' if t.closed else 'Suggested transfers'}}</h2>
+  <a class="button" href="{{url_for('expense_export', tid=t.id)}}">Export CSV</a>
+</div>
 {% if not optimal_settlement %}<p class="lead">These transfers clear every balance. A shorter plan may exist for this group.</p>{% endif %}
-<div class="transfers">{% for a,b,n in payments %}<div class="trip-row"><strong>{{people[a].name}} pays {{people[b].name}}</strong><span>{{money(n)}}</span></div>{% else %}<p>Everyone is settled up.</p>{% endfor %}</div>
-<div class="charts">{% for heading,items in [('By category',stats.categories),('By day',stats.days)] %}<section><h2>{{heading}}</h2>{% for label,amt in items.items() %}<div class="chart-label">{{label}} <b>{{money(amt)}}</b></div><meter value="{{amt}}" min="0" max="{{items.values()|max}}" aria-label="{{label}}"></meter>{% else %}<p>No spending yet.</p>{% endfor %}</section>{% endfor %}</div>
+<div class="transfers" id="transfer-list">{% for a,b,n in payments %}<div class="trip-row">
+  <strong>{{people[a].name}} pays {{people[b].name}}</strong><span>{{money(n)}}</span>
+  {% if payment_links.get((a,b)) %}<a class="button upi-pay" href="{{payment_links[(a,b)]}}">Pay via UPI</a>{% endif %}
+</div>{% else %}<p>Everyone is settled up.</p>{% endfor %}</div>
+{% if payments %}
+  <textarea id="settlement-copy" readonly class="visually-hidden" aria-label="Settlement to copy">{% for a,b,n in payments %}{{people[a].name}} pays {{people[b].name}} {{money(n)}}{{'\n' if not loop.last else ''}}{% endfor %}</textarea>
+  <button type="button" data-copy="#settlement-copy">Copy settlement</button>
+{% endif %}
+<div class="charts">{% for heading,items in [('By category',stats.categories),('By day',stats.days)] %}<section><h2>{{heading}}</h2>{% if heading=='By category' and category_chart %}<canvas class="category-donut" width="180" height="180" data-category-chart="{{category_chart|tojson|forceescape}}" aria-hidden="true" hidden></canvas>{% endif %}{% for label,amt in items.items() %}<div class="chart-label">{{label}} <b>{{money(amt)}}</b></div><meter value="{{amt}}" min="0" max="{{items.values()|max}}" aria-label="{{label}}"></meter>{% else %}<p>No spending yet.</p>{% endfor %}</section>{% endfor %}</div>
 {% if actor==t.admin and writable %}<details class="panel"><summary>Close trip</summary><p>Closing locks the route and ledger and finalizes these transfers.</p><form method="post" action="{{post}}">{{fields('close')}}<button class="primary">Confirm and close trip</button></form></details>{% endif %}
+{% elif section=='Activity' %}
+<p class="lead">Recent changes to this trip.</p>
+<ol class="activity-list">{% for event in t.activity|default([])|reverse %}
+  <li><strong>{{people[event.actor].name}}</strong> · {{event.text}} <time datetime="{{event.when}}">{{local(event.when)}}</time></li>
+{% else %}<li>No recorded changes yet.</li>{% endfor %}</ol>
 {% endif %}</main></div>{% endblock %}

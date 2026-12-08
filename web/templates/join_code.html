@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Join by code · {{config.SITE.name}}{% endblock %}
+{% block page_class %}trip-page theme-members{% endblock %}
+{% block body %}
+<main class="shell narrow">
+  <header class="trip-heading"><h1>Join a trip</h1></header>
+  <form method="post" class="panel join-form">
+    <input type="hidden" name="csrf" value="{{session.csrf}}">
+    <label>Trip join code <input name="code" placeholder="XXXX-XXXX-XXXX" maxlength="48" required autocapitalize="characters" spellcheck="false"></label>
+    {% if error %}<p role="alert">{{error}}</p>{% endif %}
+    <button class="primary">Continue</button>
+  </form>
+  <p>You can also open a shared link or scan the trip’s QR code.</p>
+</main>
+{% endblock %}

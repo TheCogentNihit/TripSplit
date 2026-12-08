@@ -1,32 +1,34 @@
-const expense=document.querySelector('#expense-form');
-if(expense){
-  const time=expense.elements.when;
-  const participantsByPeriod = [...expense.querySelectorAll('[name=participants]')].map(box =>
-    [box, JSON.parse(box.dataset.periods)]
-  );
-  function participants(){
-    const when = time.value.length === 16 ? time.value + ':00' : time.value;
-    for (const [box, periods] of participantsByPeriod) {
-      box.checked = periods.some(([joined, left]) => when >= joined && (!left || when < left));
-    }
-  }
-  function exact(){
-    for(const label of expense.querySelectorAll('.exact'))label.hidden=expense.elements.split.value!=='Exact';
-  }
-  participants();exact();time.addEventListener('change',participants);expense.elements.split.addEventListener('change',exact);
-  if(location.hash==='#entry')document.querySelector('#entry').open=true;
-}
-const invite = document.querySelector('#invite');
-if (invite) {
-  invite.value = new URL(invite.dataset.path, window.location.origin).href;
-  document.querySelector('[data-copy]').addEventListener('click', async (event) => {
-    invite.select();
+const expense = document.querySelector('#expense-form');
+if (expense && location.hash === '#entry') expense.closest('details').open = true;
+document.querySelector('.mobile-expense-action')?.addEventListener('click', () => {
+  expense.closest('details').open = true;
+});
+
+const invite = document.querySelector('#invite[data-path]');
+if (invite) invite.value = new URL(invite.dataset.path, location.origin).href;
+
+for (const button of document.querySelectorAll('[data-copy]')) {
+  button.addEventListener('click', async () => {
+    const source = document.querySelector(button.dataset.copy);
+    const value = source.value ?? source.textContent;
+    const original = button.textContent;
     try {
-      await navigator.clipboard.writeText(invite.value);
-      event.target.textContent = 'Copied';
+      await navigator.clipboard.writeText(value);
+      button.textContent = 'Copied';
     } catch {
-      event.target.textContent = 'Select and copy the link above';
+      if (source.matches('input, textarea')) {
+        source.focus();
+        source.select();
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(source);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      button.textContent = 'Copy the selected text';
     }
+    setTimeout(() => { button.textContent = original; }, 1800);
   });
 }
 document.querySelector('[data-discover]')?.addEventListener('submit', (event) => {
@@ -76,21 +78,159 @@ if (location.hash === '#add-stop') {
   if (addStop) addStop.open = true;
 }
 
-if(expense){
-  const preview=expense.querySelector('.split-preview');
-  const scale=10**Number(expense.dataset.precision);
-  const formatter=new Intl.NumberFormat(undefined,{style:'currency',currency:expense.dataset.currency});
-  function previewShares(){
-    const boxes=[...expense.querySelectorAll('[name=participants]:checked')].sort((a,b)=>a.value.localeCompare(b.value));
-    const units=Math.round(Number(expense.elements.amount.value)*scale);
-    if(!units||!boxes.length){preview.textContent='';return;}
-    const lines=boxes.map((box,i)=>{
-      const share=expense.elements.split.value==='Exact'
-        ? Number(expense.elements.namedItem('exact_'+box.value).value)
-        : (Math.floor(units/boxes.length)+(i<units%boxes.length?1:0))/scale;
-      return box.parentElement.textContent.trim()+' '+formatter.format(share);
-    });
-    preview.textContent='Split preview · '+lines.join(' · ');
+
+for (const form of document.querySelectorAll('.expense-form')) {
+  const time = form.elements.when;
+  const participants = [...form.querySelectorAll('[name=participants]')].map(box => ({
+    box,
+    exact: form.elements.namedItem('exact_' + box.value),
+    weight: form.elements.namedItem('weight_' + box.value),
+    periods: JSON.parse(box.dataset.periods),
+  })).sort((a, b) => a.box.value.localeCompare(b.box.value));
+  const preview = form.querySelector('.split-preview');
+  const participantFields = form.querySelector('fieldset');
+  const modeSelect = form.querySelector('select[name=split]');
+  const overrideField = form.elements.override?.closest('label');
+  const scale = 10 ** Number(form.dataset.precision);
+  const formatter = new Intl.NumberFormat(undefined, {style: 'currency', currency: form.dataset.currency});
+
+  function selectEligible() {
+    const when = time.value.length === 16 ? time.value + ':00' : time.value;
+    for (const {box, periods} of participants) {
+      box.checked = periods.some(([joined, left]) => when >= joined && (!left || when < left));
+    }
   }
-  expense.addEventListener('input',previewShares);expense.addEventListener('change',previewShares);
+
+  function refreshPreview() {
+    const automatic = form.elements.audience.value === 'auto';
+    const mode = automatic ? 'Equal' : modeSelect.value;
+    const when = time.value.length === 16 ? time.value + ':00' : time.value;
+    participantFields.hidden = automatic;
+    modeSelect.disabled = automatic;
+    // A disabled select is omitted from the submission.
+    form.querySelector('[data-auto-split]').disabled = !automatic;
+    if (overrideField) overrideField.hidden = automatic;
+    for (const {box, exact, weight} of participants) {
+      box.disabled = automatic;
+      exact.disabled = exact.closest('label').hidden = !box.checked || mode !== 'Exact';
+      weight.disabled = weight.closest('label').hidden = !box.checked || mode !== 'Shares';
+    }
+    let selected = automatic
+      ? participants.filter(({periods}) => periods.some(([joined, left]) => when >= joined && (!left || when < left)))
+      : participants.filter(({box}) => box.checked);
+    if (automatic && !selected.length) selected = participants.filter(({box}) => box.value === form.elements.payer.value);
+    const unitCount = Math.round(Number(form.elements.amount.value) * scale);
+    if (!Number.isSafeInteger(unitCount) || unitCount <= 0 || !selected.length) {
+      preview.textContent = '';
+      return;
+    }
+    if (mode === 'Shares' && selected.some(({weight}) => !/^(?:[1-9][0-9]{0,3}|10000)$/.test(weight.value))) {
+      preview.textContent = 'Enter a whole-number weight for each selected traveler.';
+      return;
+    }
+    let shares;
+    if (mode === 'Exact') {
+      shares = selected.map(({exact}) => Math.round(Number(exact.value) * scale));
+    } else {
+      const units = BigInt(unitCount);
+      const weights = selected.map(({weight}) => mode === 'Shares' ? BigInt(weight.value) : 1n);
+      const totalWeight = weights.reduce((a, b) => a + b);
+      const numerators = weights.map(weight => weight * units);
+      shares = numerators.map(value => Number(value / totalWeight));
+      const byRemainder = shares.map((_, index) => index).sort((a, b) => {
+        const left = numerators[a] % totalWeight;
+        const right = numerators[b] % totalWeight;
+        return left === right ? a - b : left > right ? -1 : 1;
+      });
+      const left = unitCount - shares.reduce((a, b) => a + b);
+      for (const index of byRemainder.slice(0, left)) shares[index]++;
+    }
+    preview.textContent = 'Split preview · ' + selected.map(({box}, index) =>
+      box.parentElement.textContent.trim() + ' ' + formatter.format(shares[index] / scale)
+    ).join(' · ');
+  }
+  if (form.dataset.editExpense === '0') selectEligible();
+  time.addEventListener('change', () => {
+    if (form.dataset.editExpense === '0') selectEligible();
+    refreshPreview();
+  });
+  form.addEventListener('input', refreshPreview);
+  form.addEventListener('change', refreshPreview);
+  refreshPreview();
+}
+
+const workspace = document.querySelector('[data-sync-url]');
+if (workspace) {
+  let dirty = false;
+  let checking = false;
+  let timer;
+  const notice = workspace.querySelector('[data-sync-notice]');
+  const summaryView = ['Overview', 'Settlement', 'Activity'].includes(workspace.dataset.tripSection);
+  workspace.addEventListener('input', (event) => {
+    if (event.target.form) dirty = true;
+  });
+  workspace.addEventListener('submit', () => { dirty = true; });
+  notice.querySelector('button').addEventListener('click', () => location.reload());
+  async function checkTrip() {
+    if (document.hidden || checking) return;
+    checking = true;
+    try {
+      const response = await fetch(workspace.dataset.syncUrl, {cache: 'no-store'});
+      if (!response.ok) return;
+      const state = await response.json();
+      if (state.version === Number(workspace.dataset.tripVersion)) return;
+      clearInterval(timer);
+      if (summaryView && !dirty && !workspace.querySelector('details[open]') && !workspace.contains(document.activeElement)) {
+        location.reload();
+      } else {
+        notice.hidden = false;
+      }
+    } catch {
+      // Keep the trip visible during temporary connection loss.
+    } finally {
+      checking = false;
+    }
+  }
+  function schedulePolling() {
+    clearInterval(timer);
+    if (!document.hidden && notice.hidden) timer = setInterval(checkTrip, 5000);
+  }
+  document.addEventListener('visibilitychange', schedulePolling);
+  schedulePolling();
+}
+
+const donut = document.querySelector('[data-category-chart]');
+if (donut) {
+  const chart = JSON.parse(donut.dataset.categoryChart);
+  const palette = ['#294ac1', '#d45139', '#608739', '#b78306', '#a45079', '#62667e'];
+  const ctx = donut.getContext('2d');
+  const total = chart.reduce((sum, item) => sum + item.amount, 0);
+  if (ctx && total) {
+    donut.hidden = false;
+    const center = donut.width / 2;
+    const startAngle = -Math.PI / 2;
+    function drawChart(progress) {
+      ctx.clearRect(0, 0, donut.width, donut.height);
+      let angle = startAngle;
+      for (const [index, item] of chart.entries()) {
+        const end = angle + item.amount / total * 2 * Math.PI * progress;
+        ctx.beginPath();
+        ctx.strokeStyle = palette[index % palette.length];
+        ctx.lineWidth = 21;
+        ctx.arc(center, center, center - 16, angle, end);
+        ctx.stroke();
+        angle = end;
+      }
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) drawChart(1);
+    else {
+      const start = performance.now();
+      function animate(now) {
+        const progress = Math.min(1, (now - start) / 450);
+        drawChart(progress);
+        if (progress < 1) requestAnimationFrame(animate);
+      }
+      requestAnimationFrame(animate);
+    }
+  }
 }

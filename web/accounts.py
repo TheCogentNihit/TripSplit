@@ -160,7 +160,7 @@ def register_accounts(app, connect, tabs):
 
     def form_context():
         next_path = request.values.get("next", "")
-        if next_path not in {"/trips", "/trips#create"} and not re.fullmatch(r"/join/[a-f0-9]{24}", next_path):
+        if next_path not in {"/trips", "/trips#create", "/join"} and not re.fullmatch(rf"/join/{domain.INVITE_PATTERN}", next_path):
             next_path = ""
         section = request.values.get("section")
         return next_path, section if section in tabs else "Overview"
@@ -268,9 +268,12 @@ def register_accounts(app, connect, tabs):
 
     @auth.post("/logout")
     def logout():
+        next_path, _ = form_context()
         with closing(connect()) as con, con:
             revoke_session(con)
         reset_browser_session()
+        if request.form.get("switch"):
+            return redirect(url_for("auth.login", next=next_path) if next_path else url_for("auth.login"))
         return redirect(url_for("home"))
 
     app.register_blueprint(auth)
