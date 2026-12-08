@@ -75,6 +75,28 @@ def maps_link(query):
     return "https://www.google.com/maps/search/?api=1&query=" + quote_plus(query)
 
 
+def _read_limited_json(response, max_bytes=256 * 1024):
+    raw = response.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError("Response exceeds size limit")
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    return json.loads(raw)
+
+
+def _valid_google_maps_uri(url):
+    if not isinstance(url, str) or not url or "\\" in url or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return False
+    parsed = urlsplit(url)
+    return (
+        parsed.scheme == "https"
+        and not parsed.username
+        and not parsed.password
+        and "@" not in parsed.netloc
+        and parsed.hostname in {"www.google.com", "maps.google.com", "maps.app.goo.gl"}
+    )
+
+
 def suggest(city, kind, preferences, key):
     """Rank sourced cards or generate clearly identified ideas for a different city."""
     options = SEARCH_CATEGORIES[kind]
@@ -138,7 +160,7 @@ def suggest(city, kind, preferences, key):
     )
     try:
         with urlopen(req, timeout=12) as response:
-            parts = json.load(response)["candidates"][0]["content"]["parts"]
+            parts = _read_limited_json(response)["candidates"][0]["content"]["parts"]
         choice = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
         if choice.get("destination") != city or choice.get("search") not in options:
             return None
@@ -198,13 +220,12 @@ def discover_places(city, kind, query, choice=None, *, allow_live=True):
     known = {normalize(card["name"]) for card in cards}
     try:
         with urlopen(req, timeout=5) as response:
-            for place in json.load(response).get("places", []):
+            for place in _read_limited_json(response).get("places", []):
                 url = place.get("googleMapsUri", "")
-                parsed = urlsplit(url)
                 name = place.get("displayName", {}).get("text", "")
                 if not name or normalize(name) in known:
                     continue
-                if parsed.scheme == "https" and parsed.hostname in {"www.google.com", "maps.google.com", "maps.app.goo.gl"}:
+                if _valid_google_maps_uri(url):
                     cards.append({
                         "name": name,
                         "url": url,

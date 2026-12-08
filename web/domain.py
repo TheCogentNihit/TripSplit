@@ -36,9 +36,12 @@ def now():
 
 def instant(value, zone):
     when = datetime.fromisoformat(value)
+    tz = ZoneInfo(zone)
     if when.tzinfo is None:
-        when = when.replace(tzinfo=ZoneInfo(zone))
-    return when.astimezone(timezone.utc).isoformat(timespec='seconds')
+        when = when.replace(tzinfo=tz)
+    utc = when.astimezone(timezone.utc)
+    utc.astimezone(tz)
+    return utc.isoformat(timespec='seconds')
 
 def required(value, label, limit=150):
     value = (value or '').strip()

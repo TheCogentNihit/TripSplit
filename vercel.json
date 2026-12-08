@@ -3,12 +3,16 @@
   "functions": {
     "app.py": {
       "maxDuration": 45,
-      "excludeFiles": "{.env,.env.*,instance/**,.venv/**,public/**,tests/**,docs/**,Resources/**}"
+      "excludeFiles": "{.env,.env.*,instance/**,.venv/**,public/**,tests/**,docs/**,Resources/**,.playwright-cli/**}"
     }
   },
   "headers": [
     {
       "source": "/static/(.*)",
+      "headers": [{"key": "X-Content-Type-Options", "value": "nosniff"}]
+    },
+    {
+      "source": "/sw.js",
       "headers": [{"key": "X-Content-Type-Options", "value": "nosniff"}]
     }
   ]

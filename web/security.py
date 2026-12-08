@@ -84,9 +84,13 @@ def reserve_quota(connection, limits):
         return True
 
 
-def reserve_discovery(connection, identity, per_user, total):
+def reserve_discovery(connection, identity, per_user, total, secret=None, address=None, per_peer=None):
     # Keep the existing buckets so restarting does not reset discovery usage.
-    return reserve_quota(connection, {f"user:{identity}": per_user, "all": total})
+    limits = {f"user:{identity}": per_user, "all": total}
+    if secret is not None and per_peer is not None:
+        peer = hmac.new(secret, (address or "unknown").encode(), hashlib.sha256).hexdigest()
+        limits[f"discover:peer:{peer}"] = per_peer
+    return reserve_quota(connection, limits)
 
 
 def limit_public_action(connect, secret, address, action, per_peer, total):
@@ -106,9 +110,10 @@ def limit_public_action(connect, secret, address, action, per_peer, total):
 class PrivateRequestHandler(WSGIRequestHandler):
     def log_request(self, code="-", size="-"):
         path = self.path.partition("?")[0]
-        if path.startswith("/join/"):
+        normalized = "/" + path.lstrip("/")
+        if normalized.startswith("/join/"):
             self.log("info", "%s /join/[redacted] %s", self.command, code)
-        elif path.startswith("/auth/"):
-            self.log("info", "%s %s %s", self.command, path, code)
+        elif normalized.startswith("/auth/"):
+            self.log("info", "%s %s %s", self.command, normalized, code)
         else:
             super().log_request(code, size)

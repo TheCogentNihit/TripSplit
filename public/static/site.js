@@ -4,9 +4,6 @@ document.querySelector('.mobile-expense-action')?.addEventListener('click', () =
   expense.closest('details').open = true;
 });
 
-const invite = document.querySelector('#invite[data-path]');
-if (invite) invite.value = new URL(invite.dataset.path, location.origin).href;
-
 for (const button of document.querySelectorAll('[data-copy]')) {
   button.addEventListener('click', async () => {
     const source = document.querySelector(button.dataset.copy);

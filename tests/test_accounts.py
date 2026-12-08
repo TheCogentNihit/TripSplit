@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
+from base64 import b64decode
 from html import escape
 from pathlib import Path
 from unittest.mock import patch
@@ -56,6 +57,8 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(qr.mimetype, 'image/svg+xml')
         self.assertIn(b'<path', qr.data)
         self.assertEqual(qr.headers['Cache-Control'], 'no-store')
+        embedded_qr = re.search(r'src="data:image/svg\+xml;base64,([^"]+)"', members.text)[1]
+        self.assertEqual(b64decode(embedded_qr), qr.data)
         invite = first_device.post('/join', data={'csrf': self.csrf(first_device), 'code':code}).location
         fields = dict(display='Guest traveler', pin='739014')
         self.assertEqual(first_device.post(invite, data={'csrf':self.csrf(first_device), 'seat':'new', **fields}).location,
@@ -73,6 +76,30 @@ class AccountTests(unittest.TestCase):
         version = owner.get(trip_path + '/version').json['version']
         owner.post(trip_path + '/update', data={'csrf':self.csrf(owner), 'version':version, 'action':'rotate-invite'})
         self.assertEqual(server.app.test_client().get(invite).status_code, 404)
+
+    def test_expired_invite_renews_when_active_members_open_invite_tools(self):
+        owner, member, outsider = (server.app.test_client() for _ in range(3))
+        path = self.login(owner).location.split('?')[0]
+        self.assertEqual(self.login(member, index=1).location.split('?')[0], path)
+        trip_id = path.rsplit('/', 1)[1]
+        with closing(server.db()) as con, con:
+            trip = json.loads(con.execute('SELECT data FROM trips WHERE id=?', (trip_id,)).fetchone()[0])
+            trip['invite_expires'] = 0
+            con.execute('UPDATE trips SET data=? WHERE id=?', (json.dumps(trip), trip_id))
+
+        old_invite = '/join/' + trip['invite']
+        members_path = path + '?tab=Members'
+        self.assertEqual(outsider.get(old_invite).status_code, 410)
+        self.assertEqual(outsider.get(members_path).status_code, 404)
+        self.assertIn('Invite travelers', owner.get(path).text)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            pages = list(executor.map(lambda client: client.get(members_path), (owner, member)))
+        codes = [re.search(r'id="invite-code" readonly value="([^"]+)"', page.text)[1] for page in pages]
+        self.assertEqual(codes[0], codes[1])
+        self.assertEqual(owner.get(path + '/version').json['version'], trip['version'] + 1)
+        self.assertEqual(outsider.get(old_invite).status_code, 404)
+        new_invite = outsider.post('/join', data={'csrf': self.csrf(outsider), 'code': codes[0]}).location
+        self.assertEqual(outsider.get(new_invite).status_code, 200)
 
     def test_settlement_upi_is_payer_specific_and_csv_is_member_only(self):
         owner, payer, outsider = (server.app.test_client() for _ in range(3))
@@ -345,3 +372,36 @@ class AccountTests(unittest.TestCase):
             result = self.login(server.app.test_client(), 1)
             self.assertEqual(result.status_code, 429)
             self.assertGreater(int(result.headers["Retry-After"]), 0)
+
+    def test_switch_guest_revokes_pre_switch_cookie_and_unknown_invite_skips_pin_quota(self):
+        owner = server.app.test_client()
+        trip_path = owner.post("/create", data={"csrf": self.csrf(owner), "demo": "1"}).location.split("?")[0]
+        members = owner.get(trip_path + "?tab=Members")
+        code = re.search(r'id="invite-code" readonly value="([^"]+)"', members.text)[1]
+        invite = owner.post("/join", data={"csrf": self.csrf(owner), "code": code}).location
+
+        guest = server.app.test_client()
+        guest.post(invite, data={"csrf": self.csrf(guest), "seat": "new", "display": "Guest seat", "pin": "739014"})
+        cookie_name = server.app.config["SESSION_COOKIE_NAME"]
+        pre_switch_cookie = guest.get_cookie(cookie_name).value
+        pre_switch_csrf = self.csrf(guest)
+
+        switched = guest.post(trip_path + "/switch-guest", data={"csrf": pre_switch_csrf})
+        self.assertEqual(switched.status_code, 302)
+        self.assertEqual(guest.get(trip_path).status_code, 404)
+
+        replay = server.app.test_client()
+        replay.set_cookie(cookie_name, pre_switch_cookie)
+        self.assertEqual(replay.get(trip_path).status_code, 404)
+        self.assertEqual(replay.get(trip_path + "/expenses.csv").status_code, 404)
+        self.assertEqual(
+            replay.post(trip_path + "/update", data={"csrf": pre_switch_csrf, "version": "1", "action": "add-stop", "name": "Kota", "position": "2"}).status_code,
+            404,
+        )
+
+        probe = server.app.test_client()
+        missing = probe.post("/join/" + "b" * 24, data={"csrf": self.csrf(probe), "seat": "return", "display": "X", "pin": "000000"})
+        self.assertEqual(missing.status_code, 404)
+        with closing(server.db()) as connection:
+            pin_hits = connection.execute("SELECT hits FROM discovery_quota WHERE scope='public:guest-pin:all'").fetchone()
+        self.assertIsNone(pin_hits)

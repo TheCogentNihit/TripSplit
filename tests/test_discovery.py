@@ -203,3 +203,90 @@ class DiscoveryTests(unittest.TestCase):
         transport.assert_not_called()
         self.assertEqual(edit.status_code, 200)
         self.assertIn(f"{prompt}</textarea>", edit.text)
+
+    def test_single_ip_cookie_rotation_and_multi_account_cannot_exhaust_global_quota(self):
+        google_data = {"destination": "Jaipur", "search": "vegetarian thali", "place": "Laxmi Misthan Bhandar, Johari Bazaar"}
+        wire = {"candidates": [{"content": {"parts": [{"text": json.dumps(google_data)}]}}]}
+        env = {"REMOTE_ADDR": "198.51.100.10"}
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "example-secret"}):
+            with patch.dict(server.app.config, {"DISCOVER_USER_LIMIT": 1, "DISCOVER_GLOBAL_LIMIT": 5}):
+                with patch("web.discovery.urlopen", side_effect=lambda *a, **kw: io.StringIO(json.dumps(wire))) as transport:
+                    for idx, should_call in enumerate((True, False)):
+                        guest = server.app.test_client()
+                        guest.get("/", environ_base=env)
+                        with guest.session_transaction() as session:
+                            csrf = session["csrf"]
+                        created = guest.post("/create", data={"csrf": csrf, "demo": "1"}, environ_base=env).location.split("?")[0]
+                        with closing(server.db()) as con:
+                            trip = json.loads(con.execute("SELECT data FROM trips WHERE id=?", (created.rsplit("/", 1)[1],)).fetchone()[0])
+                        before = transport.call_count
+                        res = guest.post(
+                            created + "/discover",
+                            data={"csrf": csrf, "stop": trip["stops"][1]["id"], "kind": "Food", "preferences": "lunch"},
+                            environ_base=env,
+                        )
+                        self.assertEqual(res.status_code, 200)
+                        self.assertEqual(transport.call_count, before + (1 if should_call else 0))
+                        if not should_call:
+                            self.assertIn("reached its hourly limit", res.text)
+
+                    for idx, should_call in enumerate((True, False, False)):
+                        reg = server.app.test_client()
+                        reg.get("/", environ_base=env)
+                        with reg.session_transaction() as session:
+                            csrf = session["csrf"]
+                        reg.post("/auth/register", data={
+                            "csrf": csrf, "username": f"quotauser{idx}", "display": f"Quota {idx}",
+                            "password": "very long test password", "confirm": "very long test password",
+                        }, environ_base=env)
+                        reg.get("/trips", environ_base=env)
+                        with reg.session_transaction() as session:
+                            csrf = session["csrf"]
+                        created = reg.post("/create", data={
+                            "csrf": csrf, "name": f"Trip {idx}", "origin": "Delhi", "destination": "Jaipur",
+                            "start": "2026-12-20", "end": "2026-12-22", "currency": "INR", "zone": "Asia/Kolkata",
+                        }, environ_base=env).location.split("?")[0]
+                        with closing(server.db()) as con:
+                            trip = json.loads(con.execute("SELECT data FROM trips WHERE id=?", (created.rsplit("/", 1)[1],)).fetchone()[0])
+                        before = transport.call_count
+                        res = reg.post(
+                            created + "/discover",
+                            data={"csrf": csrf, "stop": trip["stops"][1]["id"], "kind": "Food", "preferences": "lunch"},
+                            environ_base=env,
+                        )
+                        self.assertEqual(transport.call_count, before + (1 if should_call else 0))
+                        if not should_call:
+                            self.assertIn("reached its hourly limit", res.text)
+
+                    victim = server.app.test_client()
+                    victim.get("/", environ_base={"REMOTE_ADDR": "203.0.113.5"})
+                    with victim.session_transaction() as session:
+                        vcsrf = session["csrf"]
+                    vcreated = victim.post("/create", data={"csrf": vcsrf, "demo": "1"}, environ_base={"REMOTE_ADDR": "203.0.113.5"}).location.split("?")[0]
+                    with closing(server.db()) as con:
+                        vtrip = json.loads(con.execute("SELECT data FROM trips WHERE id=?", (vcreated.rsplit("/", 1)[1],)).fetchone()[0])
+                    before = transport.call_count
+                    vres = victim.post(
+                        vcreated + "/discover",
+                        data={"csrf": vcsrf, "stop": vtrip["stops"][1]["id"], "kind": "Food", "preferences": "lunch"},
+                        environ_base={"REMOTE_ADDR": "203.0.113.5"},
+                    )
+                    self.assertEqual(transport.call_count, before + 1)
+                    self.assertNotIn("reached its hourly limit", vres.text)
+
+    def test_places_rejects_userinfo_and_oversized_provider_response(self):
+        provider = {
+            "places": [
+                {"displayName": {"text": "Sneaky"}, "googleMapsUri": "https://evil.example@www.google.com/maps"},
+                {"displayName": {"text": "Valid"}, "googleMapsUri": "https://www.google.com/maps/search/?api=1&query=ok"},
+            ],
+        }
+        with patch.dict(os.environ, {"GOOGLE_PLACES_API_KEY": "example-secret"}):
+            with patch("web.discovery.urlopen", return_value=io.StringIO(json.dumps(provider))):
+                result = self.client.post(self.path, data=self.form)
+            self.assertNotIn("Sneaky", result.text)
+            self.assertIn("Valid", result.text)
+            oversized = io.StringIO('{"places":' + (' ' * (300 * 1024)) + '[]}')
+            with patch("web.discovery.urlopen", return_value=oversized):
+                fallback = self.client.post(self.path, data=self.form)
+            self.assertEqual(fallback.status_code, 200)

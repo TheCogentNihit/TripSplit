@@ -6,8 +6,9 @@ import os
 import re
 import secrets
 import time
+from base64 import b64encode
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -46,10 +47,16 @@ hosted = is_vercel or os.environ.get('TRIPSPLIT_HOSTED') == '1'
 loopback = 'localhost,127.0.0.1,[::1]'
 hosts = os.environ.get('TRIPSPLIT_TRUSTED_HOSTS', loopback)
 trusted_hosts = [host.strip().lower() for host in hosts.split(',') if host.strip()]
+if not hosted and not trusted_hosts:
+    trusted_hosts = loopback.split(',')
 if hosted:
     if not database_url or not os.environ.get('TRIPSPLIT_SECRET_KEY'):
         raise ValueError('Hosted TripSplit requires DATABASE_URL and TRIPSPLIT_SECRET_KEY.')
-    if not trusted_hosts or any(host in loopback.split(',') or host.startswith('.') for host in trusted_hosts):
+    loopback_names = {'localhost', '127.0.0.1', '[::1]', '::1'}
+    if not trusted_hosts or any(
+        host in loopback_names or host.startswith(('localhost:', '127.0.0.1:', '[::1]:', '.'))
+        for host in trusted_hosts
+    ):
         raise ValueError('Hosted TripSplit requires exact public hostnames in TRIPSPLIT_TRUSTED_HOSTS.')
     try:
         sslmode = conninfo_to_dict(database_url).get('sslmode')
@@ -62,6 +69,9 @@ if database_url and not os.environ.get('TRIPSPLIT_SECRET_KEY'):
 if not database_url:
     state.mkdir(mode=0o700, exist_ok=True, parents=True)
 app.config.update(
+    DEBUG=False,
+    PROPAGATE_EXCEPTIONS=False,
+    PERMANENT_SESSION_LIFETIME=timedelta(days=14),
     SITE=SITE,
     SECRET_KEY=signing_key(state),
     SESSION_COOKIE_HTTPONLY=True,
@@ -159,6 +169,24 @@ def save(con,t):
     t['version']+=1
     con.execute('UPDATE trips SET invite=?,data=? WHERE id=?',(t['invite'],json.dumps(t),t['id']))
 
+def replace_trip_invite(trip):
+    trip['invite'] = d.invite_code()
+    trip['invite_expires'] = int(time.time()) + INVITE_LIFETIME
+
+
+def can_share_invite(trip, actor, now):
+    member = next(m for m in trip['members'] if m['id'] == actor)
+    return not trip['closed'] and d.eligible(member, now)
+
+
+def invite_link(trip):
+    return url_for('join', code=trip['invite'], _external=True, _scheme='https' if hosted else None)
+
+
+def invite_svg(link):
+    return make_qr(link, image_factory=SvgPathFillImage).to_string()
+
+
 def tab(tid,name='Overview'):
     return redirect(url_for('workspace',tid=tid,tab=name))
 
@@ -205,7 +233,7 @@ def create():
         try:
             owner = d.member(f.get('display') or g.account.name)
             t = d.trip_from_form(f, owner)
-        except (ValueError,ZoneInfoNotFoundError) as err:
+        except (ValueError, OverflowError, ZoneInfoNotFoundError) as err:
             flash(str(err))
             return redirect(url_for('library', _anchor='create'))
     t['created_at'] = time.time_ns()
@@ -237,6 +265,10 @@ def join(code):
     if request.method == 'POST':
         limit_public_action(db, app.secret_key, request.remote_addr, 'join', 100, 1000)
         if seat_action == 'return':
+            with closing(db()) as con:
+                known_invite = con.execute('SELECT 1 FROM trips WHERE invite=?', (code,)).fetchone()
+            if not known_invite:
+                abort(404)
             seat = request.form.get('display', '').strip().casefold()[:60]
             limit_public_action(db, app.secret_key, f'{code}:{seat}', 'guest-pin', 8, 600)
     with closing(db()) as con, con:
@@ -304,23 +336,22 @@ def pin_secret(trip_id, pin):
 def invite_qr(tid):
     with closing(db()) as con:
         trip, actor = load(con, tid)
-    member = next(m for m in trip['members'] if m['id'] == actor)
-    if trip['closed'] or not d.eligible(member, d.now()) or int(time.time()) >= trip['invite_expires']:
+    if not can_share_invite(trip, actor, d.now()) or int(time.time()) >= trip['invite_expires']:
         abort(404)
-    invite = url_for('join', code=trip['invite'], _external=True)
-    image = make_qr(invite, image_factory=SvgPathFillImage)
-    return Response(image.to_string(), mimetype='image/svg+xml')
+    return Response(invite_svg(invite_link(trip)), mimetype='image/svg+xml')
 
 
 @app.post('/trip/<tid>/switch-guest')
 def switch_guest(tid):
     if g.account:
         abort(403)
-    with closing(db()) as con:
+    with closing(db()) as con, con:
+        database.begin_write(con)
         trip, actor = load(con, tid)
-    member = next(m for m in trip['members'] if m['id'] == actor)
-    if not member.get('guest_pin') or not (trip.get('demo') or trip.get('guest_seats')):
-        abort(403)
+        member = next(m for m in trip['members'] if m['id'] == actor)
+        if not member.get('guest_pin') or not (trip.get('demo') or trip.get('guest_seats')):
+            abort(403)
+        con.execute('DELETE FROM access WHERE "user"=?', (g.user,))
     session.clear()
     if not trip['closed'] and int(time.time()) < trip['invite_expires']:
         return redirect(url_for('join', code=trip['invite']))
@@ -350,7 +381,10 @@ def expense_export(tid):
                       trip['zone'], stops.get(expense['stop'], ''), trip['currency'], expense['amount'],
                       people[expense['payer']], people[member_id], share, bool(expense.get('fixed')),
                       bool(expense.get('override')), expense.get('audience', 'selected'), expense.get('notes', ''))
-            writer.writerow("'" + v if isinstance(v, str) and v.lstrip().startswith(('=', '+', '-', '@')) else v for v in values)
+            writer.writerow(
+                "'" + v if isinstance(v, str) and (v.startswith(('\t', '\r')) or v.lstrip(' \t\r').startswith(('=', '+', '-', '@'))) else v
+                for v in values
+            )
     return Response(output.getvalue(), mimetype='text/csv',
                     headers={'Content-Disposition': 'attachment; filename="tripsplit-expenses.csv"'})
 
@@ -374,10 +408,22 @@ def workspace(tid, *, section=None, stop_id=None, discover_values=None):
     discover_values = discover_values or {'kind': 'Sights', 'destination': '', 'preferences': ''}
     if section not in TABS:
         abort(404)
+    now = d.now()
+    if section == 'Members' and int(time.time()) >= t['invite_expires'] and can_share_invite(t, actor, now):
+        with closing(db()) as con, con:
+            database.begin_write(con)
+            t, actor = load(con, tid)
+            now = d.now()
+            if int(time.time()) >= t['invite_expires'] and can_share_invite(t, actor, now):
+                replace_trip_invite(t)
+                d.record_activity(t, actor, 'Renewed the expired invite')
+                save(con, t)
+    writable = can_share_invite(t, actor, now)
+    share_url = invite_link(t) if section == 'Members' and writable else None
+    qr_src = 'data:image/svg+xml;base64,' + b64encode(invite_svg(share_url)).decode('ascii') if share_url else None
     stats=d.report(t)
     payments, optimal_settlement = d.settlement(stats['net']) if section == 'Settlement' else ([], True)
     people={m['id']:m for m in t['members']}
-    now = d.now()
     first_day, last_day = date.fromisoformat(t['start']), date.fromisoformat(t['end'])
     today = datetime.fromisoformat(now).astimezone(ZoneInfo(t['zone'])).date()
     trip_days = (last_day - first_day).days + 1
@@ -399,7 +445,7 @@ def workspace(tid, *, section=None, stop_id=None, discover_values=None):
     return render_template('trip.html',t=t,actor=actor,people=people,stops=stops,stats=stats,section=section,tabs=TABS,
         categories=d.CATEGORIES,modes=d.MODES, money=lambda v:d.format_money(v,t['currency']),
         local=local,current=local(now).replace(' ','T'),
-        writable=not t['closed'] and d.eligible(people[actor],now), payments=payments,
+        writable=writable, payments=payments,
         eligible_now={m['id'] for m in t['members'] if d.eligible(m, now)},
         successors=successors, expense_periods=expense_periods,
         optimal_settlement=optimal_settlement,
@@ -415,6 +461,7 @@ def workspace(tid, *, section=None, stop_id=None, discover_values=None):
         trip_days=trip_days, elapsed_trip_days=elapsed_trip_days,
         edit_expense_id=edit_expense_id,
         invite_active=int(time.time()) < t['invite_expires'], invite_expires=invite_expires,
+        share_url=share_url, qr_src=qr_src,
         display_code='-'.join(t['invite'][i:i+4].upper() for i in range(0,len(t['invite']),4)),
         payment_links={(a,b): upi_payment(people[b], n) for a,b,n in payments
                        if t['currency'] == 'INR' and a == actor and people[b].get('upi')},
@@ -516,8 +563,7 @@ def update(tid):
                     raise ValueError('Choose an active stop.')
                 t['memories'].append(dict(stop=f['stop'],text=d.required(f['text'],'a memory',1200),when=d.now(),author=actor))
             elif action=='rotate-invite':
-                t['invite'] = d.invite_code()
-                t['invite_expires'] = int(time.time()) + INVITE_LIFETIME
+                replace_trip_invite(t)
                 flash('The new invite link, code, and QR are ready to share.')
             elif action=='close':
                 t['closed']=now
@@ -613,7 +659,16 @@ def discover(tid):
     if live_configured:
         with closing(db()) as con:
             live_allowed = reserve_discovery(
-                con, g.user, app.config['DISCOVER_USER_LIMIT'], app.config['DISCOVER_GLOBAL_LIMIT'],
+                con,
+                g.user,
+                app.config['DISCOVER_USER_LIMIT'],
+                app.config['DISCOVER_GLOBAL_LIMIT'],
+                secret=app.secret_key,
+                address=request.remote_addr,
+                per_peer=app.config['DISCOVER_USER_LIMIT'] if not g.account else min(
+                    app.config['DISCOVER_GLOBAL_LIMIT'],
+                    app.config['DISCOVER_USER_LIMIT'] * 2,
+                ),
             )
     prompt = ' '.join(part for part in (quick_prompt, preferences) if part)
     choice = suggest(city, kind, prompt, key) if key and live_allowed else None

@@ -29,7 +29,7 @@
         <span class="status">{{'Closed' if t.closed else 'Demo trip' if t.demo else 'Open trip'}}</span>
       </div>
     </header>
-    {% if writable and invite_active and section != 'Members' %}
+    {% if writable and section != 'Members' %}
       <a class="button" href="{{url_for('workspace',tid=t.id,tab='Members')}}#invite-tools">Invite travelers</a>
     {% endif %}
     {% if section == 'Overview' and t.demo and not t.demo_collection %}
@@ -198,29 +198,26 @@
 {% elif section=='Members' %}
 {% if writable %}
   <div class="panel invite-card" id="invite-tools">
-    {% if invite_active %}
-      <h2 class="wide">Invite travelers</h2>
-      <label>Join code<input id="invite-code" readonly value="{{display_code}}"></label>
-      <button class="button" type="button" data-copy="#invite-code">Copy join code</button>
-      <label>Invite link<input readonly value="{{url_for('join',code=t.invite,_external=true)}}" id="invite" data-path="{{url_for('join',code=t.invite)}}"></label>
-      <button class="primary" type="button" data-copy="#invite">Copy invite link</button>
-      <details class="wide invite-qr">
-        <summary>Show QR code</summary>
-        <img src="{{url_for('invite_qr',tid=t.id)}}" alt="Scannable QR code for this trip invite" loading="lazy" width="192" height="192">
-        <p>Scan with a phone camera or enter the code on <a href="{{url_for('join_by_code')}}">Join by code</a>.</p>
-      </details>
-      <p>Expires {{local(invite_expires)}} ({{t.zone}})</p>
-    {% else %}
-      <p>This invite expired. {{'Generate a new invite to add more people.' if actor==t.admin else 'Ask the trip admin for a fresh invite.'}}</p>
-    {% endif %}
+    <h2 class="wide">Invite travelers</h2>
+    <label>Join code<input id="invite-code" readonly value="{{display_code}}"></label>
+    <button class="button" type="button" data-copy="#invite-code">Copy join code</button>
+    <label>Invite link<input readonly value="{{share_url}}" id="invite"></label>
+    <button class="primary" type="button" data-copy="#invite">Copy invite link</button>
+    <figure class="wide invite-qr">
+      <img src="{{qr_src}}" alt="Scannable QR code for this trip invite" width="192" height="192">
+      <figcaption>Scan with a phone camera or enter the code on <a href="{{url_for('join_by_code')}}">Join by code</a>.</figcaption>
+    </figure>
+    <p class="wide">Expires {{local(invite_expires)}} ({{t.zone}})</p>
     {% if actor==t.admin %}
-      <details {% if not invite_active %}open{% endif %}>
-        <summary>Replace invite link</summary>
+      <details>
+        <summary>Replace invite</summary>
         <p>People who have already joined keep access. The previous link, code, and QR stop accepting new members.</p>
-        <form method="post" action="{{post}}">{{fields('rotate-invite')}}<button>Generate new link</button></form>
+        <form method="post" action="{{post}}">{{fields('rotate-invite')}}<button>Generate new invite</button></form>
       </details>
     {% endif %}
   </div>
+{% elif t.closed %}
+  <p class="lead">This trip is closed to new travelers.</p>
 {% endif %}
 {% if not g.account and people[actor].guest_pin and (t.demo or t.guest_seats) %}
 <form method="post" action="{{url_for('switch_guest', tid=t.id)}}">

@@ -701,9 +701,12 @@
 @media (max-width: 650px) { .guide-grid { grid-template-columns: 1fr; } }
 
 .invite-card h2 { margin: 0; }
+.invite-qr { margin: 4px 0 0; }
 .invite-qr img {
   display: block;
-  margin-top: 12px;
+  margin-bottom: 8px;
+  max-width: 100%;
+  height: auto;
   border-radius: 10px;
   background: white;
 }

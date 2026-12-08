@@ -5,4 +5,5 @@ instance/
 tests/
 docs/
 Resources/
+.playwright-cli/
 **/__pycache__/

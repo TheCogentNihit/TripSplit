@@ -184,3 +184,28 @@ class CollaborationTests(unittest.TestCase):
                 self.assertTrue(trip()['closed'])
                 self.assertEqual(update(guest,b,'memory',stop=trip()['stops'][0]['id'],text='Late').status_code,403)
                 self.assertIn('Final transfers',admin.get(path+'?tab=Settlement').text)
+
+    def test_boundary_timestamps_do_not_overflow_workspace_or_csv(self):
+        with self.assertRaises(OverflowError):
+            d.instant('9999-12-31T23:00:00+00:00', 'Asia/Kolkata')
+        with self.assertRaises(OverflowError):
+            d.instant('0001-01-01T01:00:00+00:00', 'America/New_York')
+        with tempfile.TemporaryDirectory() as temp:
+            from pathlib import Path
+            with patch.object(server, 'state', Path(temp)):
+                server.init_db()
+                admin = server.app.test_client()
+                admin.get('/')
+                with admin.session_transaction() as session:
+                    csrf = session['csrf']
+                path = admin.post('/create', data={'csrf': csrf, 'demo': '1'}).location.split('?')[0]
+                with server.db() as con:
+                    trip = json.loads(con.execute('SELECT data FROM trips').fetchone()[0])
+                res = admin.post(path + '/update', data={
+                    'csrf': csrf, 'version': trip['version'], 'action': 'expense', 'tab': 'Expenses',
+                    'title': 'Boundary', 'amount': '10', 'category': 'Food', 'when': '9999-12-31T23:00:00+00:00',
+                    'payer': trip['admin'], 'split': 'Equal', 'participants': [trip['admin']],
+                })
+                self.assertEqual(res.status_code, 302)
+                self.assertEqual(admin.get(path + '?tab=Expenses').status_code, 200)
+                self.assertEqual(admin.get(path + '/expenses.csv').status_code, 200)

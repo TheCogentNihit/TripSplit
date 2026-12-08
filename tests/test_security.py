@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -73,3 +74,26 @@ class SecurityTests(unittest.TestCase):
                         result = client.post("/create", data={"csrf": csrf, "demo": "1"})
                         self.assertEqual(result.status_code, expected)
                     self.assertGreater(int(result.headers["Retry-After"]), 0)
+
+    def test_csv_formula_tab_cr_neutralized_and_debug_disabled(self):
+        self.assertFalse(server.app.config["DEBUG"])
+        self.assertFalse(server.app.config["PROPAGATE_EXCEPTIONS"])
+        self.assertEqual(server.app.config["PERMANENT_SESSION_LIFETIME"].days, 14)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "state", Path(directory)):
+                server.init_db()
+                client = server.app.test_client()
+                client.get("/")
+                with client.session_transaction() as session:
+                    csrf = session["csrf"]
+                trip_path = client.post("/create", data={"csrf": csrf, "demo": "1"}).location.split("?")[0]
+                tid = trip_path.rsplit("/", 1)[1]
+                with closing(server.db()) as con, con:
+                    trip = json.loads(con.execute("SELECT data FROM trips WHERE id=?", (tid,)).fetchone()[0])
+                    trip["expenses"][0]["title"] = "\t=CMD()"
+                    trip["expenses"][0]["notes"] = "\r+1+1"
+                    con.execute("UPDATE trips SET data=? WHERE id=?", (json.dumps(trip), tid))
+                csv_resp = client.get(trip_path + "/expenses.csv")
+                self.assertEqual(csv_resp.status_code, 200)
+                self.assertIn("'\t=CMD()", csv_resp.text)
+                self.assertIn("'\r+1+1", csv_resp.text)

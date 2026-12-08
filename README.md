@@ -1,5 +1,11 @@
 # TripSplit
 
+## Video demo
+
+**[▶ Watch the TripSplit walkthrough · 1 min 37 sec](docs/tripsplit-demo.mp4)**
+
+[![TripSplit homepage with colorful tool tiles. Open the video walkthrough.](docs/home.png)](docs/tripsplit-demo.mp4)
+
 TripSplit brings a group’s itinerary, shared spending, map, and settlement into one workspace. Travelers can plan a multi-stop route, join or leave partway through it, split only the costs they participated in, and see exactly who should pay whom. It was built for the Google Developer IIT Patna × Hack2Skill TripSplit challenge.
 
 [Open TripSplit](https://trip-split-ntt13.vercel.app/) · [Source code](https://github.com/TheCogentNihit/TripSplit) · [Challenge brief](<Resources/TripSplit_Problem_Statement (2).pdf>) · [Verification record](docs/PROJECT_STATUS.md#verification-record)
@@ -11,20 +17,24 @@ TripSplit brings a group’s itinerary, shared spending, map, and settlement int
 | Try the app without registering | Open the portrait menu on the homepage and choose **Try a demo trip**. Each click creates a separate Rajasthan ledger, so you can add a stop, log an expense, or close it without changing the shared example. The demo banner links to **Create a real trip**. |
 | Verify that two people see the same trip | Open two browser profiles. In the first, choose **Sign in → Use Aman → Sign in**. In the second, use Riya. Aman is the admin and Riya is a member of the same Rajasthan trip and five IIT Patna demo trips. Open **My trips** for the full list. |
 | Reproduce the worked example | Open **Settlement** in a fresh Rajasthan demo. The total is **₹12,600**, Neha’s share is **₹300**, and the plan has **three transfers**. The advance hotel booking and Day 2 dinner exclude Neha. The Day 4 scooter rental includes her. |
-| Scan and join a trip | In a fresh demo, choose **Invite travelers → Show QR code**. Scan from a second device or copy the code into **Join by code**. **Create a guest seat** demonstrates a name and PIN. Return to that seat in another browser to see that it keeps the same ledger identity. |
+| Scan and join a trip | In a fresh demo, choose **Invite travelers**. The join code and QR appear together. Scan from a second device or copy the code into **Join by code**. **Create a guest seat** demonstrates a name and PIN. Return to that seat in another browser to see that it keeps the same ledger identity. |
 | Check the map and suggestions | Open **Map** and inspect Jaipur’s spending and the Hawa Mahal photograph. In **Discover**, ask “What places should I visit in Sikkim?” to see destination-specific cards and a link that opens those recommendations on the trip map. |
 
 The demos use sample data. Use a personal account for real trips and a fresh demo copy for destructive walkthroughs such as closing a trip or removing an expense. The hosted environment serves the last deployment, so newly added features appear when their commit reaches Vercel Production.
+
+![Rajasthan demo overview showing the itinerary dates, Hawa Mahal, and trip totals](docs/overview.png)
 
 ## Create, invite, and collaborate
 
 1. Open **Create account** and choose a username and password. Regular accounts can sign in on another device. No OAuth provider is needed.
 2. Open **My trips → Create a trip**. Enter the origin, destination, dates, base currency, and time zone. A template can fill in stops and travel modes for Rajasthan, Sikkim, or Patna. The trip creator is its admin.
-3. Open **Invite travelers** or **Members**. Share the **link**, copy the **join code**, or show the **QR code**. All three lead to the same confirmation page. New codes use 12 characters and can be pasted with or without separators. Existing invites continue to work until they expire or are replaced.
+3. Open **Invite travelers** or **Members**. TripSplit creates a join code when you create the trip and displays it alongside the invite link and QR. All three lead to the same confirmation page. New codes use 12 characters and can be entered with or without separators.
 4. Recipients open the link, scan the QR, or choose **Join by code** from the homepage or workspace menu. They sign in or register, then confirm **Join trip**. The server records the join instant and assigns the Member role.
 5. A traveler can end their participation from **Members → Leave trip**. The admin can schedule another traveler’s departure or mark them inactive immediately. Departing travelers keep their past payments, shares, and entitlement to receive a settlement. Rejoining creates a new participation window on the existing member record. A departing admin hands ownership to an active traveler or closes the trip if they’re the last one.
 
-**Guest PIN seats.** In a fresh demo, guests can choose a name and six-digit PIN. For regular trips, the admin can enable guest PIN seats in **Members → Trip settings**. A guest can reopen their existing seat with its name, PIN, and a valid invite. **Switch guest seat** is available once the current seat has a PIN. Account holders can use **Switch account** or **Sign out** from the workspace menu. The trip admin can replace the invite at any time. Invites expire after seven days, and replacement invalidates the old code, QR, and link while preserving existing memberships.
+**Guest PIN seats.** In a fresh demo, guests can choose a name and six-digit PIN. For regular trips, the admin can enable guest PIN seats in **Members → Trip settings**. A guest can reopen their existing seat with its name, PIN, and a valid invite. **Switch guest seat** is available once the current seat has a PIN. Account holders can use **Switch account** or **Sign out** from the workspace menu.
+
+Invites expire after seven days. When an active member opens **Members** after expiry, TripSplit creates a fresh invite for an open trip. The trip admin can also replace an invite manually. Both actions issue a new code, link, and QR while preserving existing memberships.
 
 ## Feature guide
 
@@ -49,6 +59,14 @@ The demos use sample data. Use a personal account for real trips and a fresh dem
 | Display and install | Light is the default. A persisted theme toggle works across pages, the UI respects reduced motion, and narrow layouts keep expense entry accessible. A web manifest and offline screen support installation in compatible browsers. | **Workspace menu → Switch to dark** or browser **Install app** |
 | Homepage controls | The four morphing layouts open the route, expenses, map, discovery, memories, and settlement. Change the portrait from its menu or reset to the supplied default. The uploaded image stays in your browser. | Homepage portrait menu |
 
+### Interactive map
+
+![Rajasthan trip map showing route stops, spending totals, and nearby recommendations](docs/map.png)
+
+### Discover
+
+![Discover form with a trip stop selector, destination search, and food, sights, and activities filters](docs/discover.png)
+
 ## How the ledger works
 
 ### A traveler’s participation has a start and end
@@ -62,6 +80,8 @@ Money is stored as integers in the currency’s smallest unit. ₹100 split equa
 ### Settlement simplifies payments across the group
 
 A traveler’s net balance equals their total paid minus their allocated share. Someone who paid a bill and also participated receives their own share as consumption, never as a transfer to themselves. Circular debts cancel in the net calculation. The solver matches exact opposite balances first and searches for the most zero-sum groups among up to 18 remaining balances. Each group can settle independently, minimizing the total transfer count. For larger unmatched groups, a deterministic fallback clears the balances and the report marks that a shorter plan may exist. Money calculations run entirely in Python. Gemini only powers travel discovery.
+
+![Rajasthan settlement showing ₹12,600 in total, each member’s balance, and suggested payments](docs/settlement.png)
 
 ### Version checks guard against overwritten edits
 
@@ -85,6 +105,7 @@ A trip is stored as a versioned document. Each edit carries the version shown in
 - [Homepage configuration](web/site_config.py)
 - [Project record and evaluation checklist](docs/PROJECT_STATUS.md)
 - [Security review](security_best_practices_report.md)
+- [Security remediation checklist](docs/SECURITY_REMEDIATION_TASKS.md)
 
 ## Run locally
 
@@ -146,11 +167,15 @@ Hosted mode requires an exact public host, Secure cookies, and a shared database
 
 [Project verification record](docs/PROJECT_STATUS.md#verification-record) distinguishes live, local, and simulated evidence. Run the checklist in a fresh demo copy or a dedicated test trip.
 
-## Screenshots
+### Security audit and hardening
 
-| Animated homepage | Rajasthan trip overview |
-| --- | --- |
-| ![TripSplit animated homepage with tool tiles](docs/home.png) | ![Rajasthan trip overview with itinerary metrics](docs/overview.png) |
+An offline six-phase security audit (using `cloudflare/security-audit-skill`) reviewed the codebase at commit `8356909`, followed by non-UI backend and deployment hardening:
+
+- **Discovery quota IP scoping**: Live AI/Places discovery now enforces an HMAC-hashed per-IP quota alongside the per-user and global buckets so single-IP cookie rotation or self-service registration cannot exhaust the shared quota ([`web/security.py`](web/security.py), [`web/app.py`](web/app.py)).
+- **Timezone boundary validation**: `domain.instant()` verifies round-trip conversion back to the trip's `ZoneInfo` timezone so out-of-range offsets are rejected during validation instead of raising `OverflowError` on workspace views or CSV exports ([`web/domain.py`](web/domain.py)).
+- **Guest seat revocation**: `POST /trip/<tid>/switch-guest` deletes the discarded guest's `access` rows inside a write transaction before clearing the session cookie ([`web/app.py`](web/app.py)).
+- **Additional backend & packaging hardening**: Disabled `DEBUG`/`PROPAGATE_EXCEPTIONS`, aligned `PERMANENT_SESSION_LIFETIME` to 14 days, tightened `TRUSTED_HOSTS` and unknown-invite PIN quota checks, added `\t`/`\r` CSV formula prefixing, bounded upstream JSON reads and strict `googleMapsUri` validation ([`web/discovery.py`](web/discovery.py)), normalized `/join/` log redaction, excluded `.playwright-cli/` from Vercel bundles, and added `X-Content-Type-Options: nosniff` for `/sw.js` ([`vercel.json`](vercel.json), [`.vercelignore`](.vercelignore)).
+- **Verification**: All **43/43** offline unit and regression tests pass via `.venv/bin/python -m unittest discover -s tests -v`. Hosted `DATABASE_URL` TLS certificate verification (`sslmode=verify-full` vs `sslmode=require`) remains an owner-observed check on the live Vercel environment; see [the remediation checklist](docs/SECURITY_REMEDIATION_TASKS.md).
 
 ## Credits
 
