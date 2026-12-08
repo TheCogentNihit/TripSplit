@@ -19,13 +19,12 @@ from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 from qrcode import make as make_qr
 from qrcode.image.svg import SvgPathFillImage
-from werkzeug.exceptions import TooManyRequests
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from . import database, domain as d
 from .accounts import (
-    DEMO_ISSUER, DEMO_PROFILES, SCHEMA as ACCOUNT_SCHEMA, account_workspace, demo_account, demo_workspace,
-    ensure_demo_workspaces, register_accounts, replace_session, signed_in_account, start_browser_session,
+    DEMO_PROFILES, SCHEMA as ACCOUNT_SCHEMA, account_workspace, demo_workspace,
+    ensure_demo_workspaces, register_accounts, signed_in_account,
 )
 from .discovery import SEARCH_CATEGORIES, discover_places, maps_link, normalize, resolve_request, suggest
 from .map_recommendations import route_recommendations, search_recommendations
@@ -138,7 +137,6 @@ def identity():
     if token and g.account is None:
         session.pop('account_token', None)
         session.pop('csrf', None)
-        session['skip_demo_entry'] = True
     g.user = g.account.id if g.account else session.setdefault('user', d.uid())
     session.setdefault('csrf',secrets.token_urlsafe(24))
     session.permanent = True
@@ -192,25 +190,6 @@ def tab(tid,name='Overview'):
     return redirect(url_for('workspace',tid=tid,tab=name))
 
 @app.get('/')
-def start():
-    if g.account:
-        return redirect(url_for('library'))
-    if session.get('skip_demo_entry') or request.method == 'HEAD':
-        return redirect(url_for('home'))
-
-    try:
-        limit_public_action(db, app.secret_key, request.remote_addr, 'demo-entry', 60, 1500)
-    except TooManyRequests:
-        return redirect(url_for('home'))
-    with closing(db()) as con, con:
-        database.begin_write(con)
-        ensure_demo_workspaces(con)
-        aman = demo_account(con, 'demo-aman')
-        token = replace_session(con, aman.id)
-    start_browser_session(token)
-    return redirect(url_for('library'))
-
-
 @app.get('/home')
 def home():
     featured_trip = None
@@ -243,7 +222,6 @@ def library():
     return render_template(
         'library.html', trips=personal_trips, demo_cards=demo_cards, demo_copies=demo_copies,
         copy_cover=DEMO_COVERS['rajasthan'],
-        public_demo=g.account is not None and g.account.issuer == DEMO_ISSUER,
         currencies=d.PRECISION, presets=TRIP_PRESETS,
     )
 

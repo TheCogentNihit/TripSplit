@@ -21,7 +21,6 @@
 
 .library-heading { position: relative; z-index: 1; }
 .library-heading h1 { font-size: clamp(3.4rem, 7.5vw, 5.7rem); }
-.library-account { margin: 6px 0 0; color: var(--library-muted); }
 .library-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 
 .library-hero-shapes {
