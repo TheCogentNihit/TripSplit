@@ -28,7 +28,7 @@ class AccountTests(unittest.TestCase):
 
     @staticmethod
     def csrf(client):
-        client.get("/")
+        client.get("/home")
         with client.session_transaction() as session:
             return session["csrf"]
 
@@ -45,6 +45,26 @@ class AccountTests(unittest.TestCase):
             "csrf": self.csrf(client), "username": name, "display": name.capitalize(),
             "password": password, "confirm": password, **overrides,
         })
+
+    def test_site_opens_aman_discover_and_preserves_other_accounts(self):
+        visitor, riya, traveler = (server.app.test_client() for _ in range(3))
+        landing = visitor.get("/", follow_redirects=True)
+        self.assertEqual(landing.status_code, 200)
+        self.assertEqual(landing.request.args["tab"], "Discover")
+        self.assertIn("Discover · Rajasthan Trip", landing.text)
+        self.assertIn('<span class="menu-account">Aman</span>', landing.text)
+        self.assertIn("Get suggestions", landing.text)
+        with visitor.session_transaction() as session:
+            first_token = session["account_token"]
+        visitor.get("/")
+        with visitor.session_transaction() as session:
+            self.assertEqual(session["account_token"], first_token)
+        self.assertEqual(self.login(riya, index=1).status_code, 302)
+        self.assertIn('<span class="menu-account">Riya</span>', riya.get("/", follow_redirects=True).text)
+        self.assertEqual(self.register(traveler, "personal-account").status_code, 302)
+        self.assertEqual(traveler.get("/").location, "/home")
+        with closing(server.db()) as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM trips").fetchone()[0], 6)
 
     def test_invite_code_qr_and_guest_seat_recovery(self):
         owner, first_device, second_device = (server.app.test_client() for _ in range(3))
@@ -227,6 +247,7 @@ class AccountTests(unittest.TestCase):
             first, second = aman_login.result(), riya_login.result()
         self.assertEqual(first.status_code, 302)
         self.assertEqual(first.location, second.location)
+        self.assertEqual(urlsplit(first.location).query, "tab=Discover")
         trip_path = urlsplit(first.location).path
         trip_id = trip_path.split("/")[-1]
         self.assertEqual(server.app.test_client().get(trip_path).status_code, 404)
@@ -328,9 +349,9 @@ class AccountTests(unittest.TestCase):
 
     def test_selected_tool_and_internal_invite_resume(self):
         user = server.app.test_client()
-        response = self.login(user, section="Discover", next="//example.org")
+        response = self.login(user, section="Map", next="//example.org")
         self.assertTrue(response.location.startswith("/trip/"))
-        self.assertTrue(response.location.endswith("?tab=Discover"))
+        self.assertTrue(response.location.endswith("?tab=Map"))
         invite = "/join/" + "a" * 24
         self.assertEqual(self.login(user, next=invite).location, invite)
         self.assertEqual(self.login(user, next="/trips#create").location, "/trips#create")
@@ -350,7 +371,7 @@ class AccountTests(unittest.TestCase):
         self.csrf(user)
         cookie = user.get_cookie(cookie_name).value
         result = user.post("/auth/logout", data={"csrf": self.csrf(user)})
-        self.assertEqual(result.location, "/")
+        self.assertEqual(result.location, "/home")
         user.set_cookie(cookie_name, cookie)
         self.assertEqual(user.get(response.location).status_code, 404)
 

@@ -82,7 +82,7 @@
         {% if show_register %}<p>Use your account to keep access to your trips on any device.</p>{% endif %}
         <form class="login-form" action="{{url_for('auth.register' if show_register else 'auth.login')}}" method="post">
           <input type="hidden" name="csrf" value="{{session.csrf}}">
-          <input type="hidden" name="section" value="{{login_section|default('Overview')}}">
+          <input type="hidden" name="section" value="{{login_section|default('')}}">
           <input type="hidden" name="next" value="{{next_path|default('')}}">
           {% if login_error %}<p class="login-error" role="alert">{{login_error}}</p>{% endif %}
           {% if show_register %}
@@ -100,7 +100,7 @@
         {% if show_register %}
           <p>Already have an account? <a href="{{url_for('auth.login', next=next_path, section=login_section)}}">Sign in</a>.</p>
         {% else %}
-          <p>New to {{site.name}}? <a href="{{url_for('auth.register', next=next_path|default(''), section=login_section|default('Overview'))}}">Create account</a>.</p>
+          <p>New to {{site.name}}? <a href="{{url_for('auth.register', next=next_path|default(''), section=login_section|default(''))}}">Create account</a>.</p>
           <p>Use a demo profile to explore the shared Rajasthan trip and IIT Patna itineraries with sample data.</p>
           <div class="login-profiles" aria-label="Demo credentials">
           {% for username, password, name in profiles %}

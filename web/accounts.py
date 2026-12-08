@@ -77,6 +77,13 @@ def demo_workspace(connection):
     ).fetchone()
 
 
+def demo_account(connection, username):
+    account = connection.execute(
+        "SELECT id, name, issuer FROM accounts WHERE issuer=? AND subject=?", (DEMO_ISSUER, username)
+    ).fetchone()
+    return Account(*account)
+
+
 def account_workspace(connection, account):
     if account.issuer == DEMO_ISSUER:
         return demo_workspace(connection)[0]
@@ -163,12 +170,14 @@ def register_accounts(app, connect, tabs):
         if next_path not in {"/trips", "/trips#create", "/join"} and not re.fullmatch(rf"/join/{domain.INVITE_PATTERN}", next_path):
             next_path = ""
         section = request.values.get("section")
-        return next_path, section if section in tabs else "Overview"
+        return next_path, section if section in tabs else ""
 
     def destination(account, next_path, section):
         if next_path:
             return next_path
-        if account.issuer == DEMO_ISSUER or section != "Overview":
+        demo = account.issuer == DEMO_ISSUER
+        section = section or ("Discover" if demo else "Overview")
+        if demo or section != "Overview":
             with closing(connect()) as con:
                 trip_id = account_workspace(con, account)
             if trip_id:
@@ -212,10 +221,7 @@ def register_accounts(app, connect, tabs):
             begin_write(con)
             if demo:
                 ensure_demo_workspaces(con)
-                record = con.execute(
-                    "SELECT id, name, issuer FROM accounts WHERE issuer=? AND subject=?", (DEMO_ISSUER, username)
-                ).fetchone()
-                account = Account(*record)
+                account = demo_account(con, username)
             else:
                 account = Account(local[0], local[1], LOCAL_ISSUER)
             token = replace_session(con, account.id)

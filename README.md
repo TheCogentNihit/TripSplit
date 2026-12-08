@@ -8,19 +8,31 @@
 
 TripSplit brings a group’s itinerary, shared spending, map, and settlement into one workspace. Travelers can plan a multi-stop route, join or leave partway through it, split only the costs they participated in, and see exactly who should pay whom. It was built for the Google Developer IIT Patna × Hack2Skill TripSplit challenge.
 
-[Open TripSplit](https://trip-split-ntt13.vercel.app/) · [Source code](https://github.com/TheCogentNihit/TripSplit) · [Challenge brief](<Resources/TripSplit_Problem_Statement (2).pdf>) · [Verification record](docs/PROJECT_STATUS.md#verification-record)
+[Open TripSplit](https://trip-split-ntt13.vercel.app/) · [Source code](https://github.com/TheCogentNihit/TripSplit) · [Challenge brief](<Resources/TripSplit_Problem_Statement (2).pdf>) · [Verification checklist](#verification-and-challenge-checklist)
+
+## Evaluation evidence
+
+| Criterion | Implementation and evidence |
+| --- | --- |
+| **Code quality** | Ledger operations, split arithmetic, and settlement live in a Python domain module that can be tested independently of Flask. The SQLite and PostgreSQL adapter gives the routes the same database interface. Trip writes run in a transaction and reject stale form versions. [Domain logic](web/domain.py) · [Database adapter](web/database.py) · [Concurrency tests](tests/test_trips.py) |
+| **Security** | Flask checks trip membership and admin permissions on the server. Accounts use scrypt password hashes and revocable sessions. Forms use CSRF tokens, hosted cookies use `Secure`, and credentials come from the server environment. Discovery has rate limits and validates provider responses. The instant Aman entry uses the public sample account. Private trips require their own membership. [Accounts](web/accounts.py) · [Request controls](web/app.py) · [Security tests](tests/test_security.py) |
+| **Efficiency** | Flask serves HTML and loads Leaflet and atlas data only on the Map tab. Workspace polling runs in visible tabs and fetches a small version response. Settlement pairs matching balances before its bounded search. [Workspace polling](public/static/site.js) · [Trip template](web/templates/trip.html) · [Settlement algorithm](web/domain.py) |
+| **Testing** | **45 automated tests passed** with SQLite and provider credentials absent. The suite covers split rounding, late joiners, automatic recalculation after departure, stale edits, unauthorized access, invite rotation, demo sign-in, and simulated provider failures. [Run the tests](#verification-and-challenge-checklist) · [Test suite](tests/) |
+| **Accessibility** | Trip navigation names the current page, forms use visible labels, and the map and settlement provide text alongside visual content. In a 320 px Chromium check of rendered Discover, Map, and Settlement pages, keyboard focus reached the named home link, the pages fit without horizontal overflow, and reduced motion disabled the heading animation. [Workspace template](web/templates/trip.html) · [Keyboard map previews](public/static/map-recommendations.js) · [Focus and motion styles](public/static/workspace.css) |
+| **Problem statement alignment** | Sections 4.1–4.5 map to group membership, routing, expense allocation, running balances, and settlement. Sections 4.6–4.7 map to the responsive interface and public deployment. The Section 5 scenarios have a reproducible checklist below. [Requirement mapping](#problem-statement-coverage) · [Edge-case checklist](#verification-and-challenge-checklist) |
 
 ## Try the two demo flows
 
 | Goal | Steps |
 | --- | --- |
-| Try the app without registering | Open the portrait menu on the homepage and choose **Try a demo trip**. Each click creates a separate Rajasthan ledger, so you can add a stop, log an expense, or close it without changing the shared example. The demo banner links to **Create a real trip**. |
-| Verify that two people see the same trip | Open two browser profiles. In the first, choose **Sign in → Use Aman → Sign in**. In the second, use Riya. Aman is the admin and Riya is a member of the same Rajasthan trip and five IIT Patna demo trips. Open **My trips** for the full list. |
+| Open the shared demo | Open the main TripSplit URL in a new browser session. It signs you in as Aman and opens **Discover** in the Rajasthan trip. |
+| Try changes in a separate demo | Open the portrait menu on the animated homepage and choose **Try a demo trip**. Each click creates a separate Rajasthan ledger, so you can add a stop, log an expense, or close it without changing the shared example. The demo banner links to **Create a real trip**. [Animated homepage](https://trip-split-ntt13.vercel.app/home) |
+| Verify that two people see the same trip | Open the main URL in one browser. In a separate browser profile, open the animated homepage or use **Switch account**, then choose **Use Riya → Sign in**. Both accounts share the Rajasthan trip. Aman is the admin and Riya is a member. Open **My trips** to see the five additional IIT Patna demos. |
 | Reproduce the worked example | Open **Settlement** in a fresh Rajasthan demo. The total is **₹12,600**, Neha’s share is **₹300**, and the plan has **three transfers**. The advance hotel booking and Day 2 dinner exclude Neha. The Day 4 scooter rental includes her. |
 | Scan and join a trip | In a fresh demo, choose **Invite travelers**. The join code and QR appear together. Scan from a second device or copy the code into **Join by code**. **Create a guest seat** demonstrates a name and PIN. Return to that seat in another browser to see that it keeps the same ledger identity. |
 | Check the map and suggestions | Open **Map** and inspect Jaipur’s spending and the Hawa Mahal photograph. In **Discover**, ask “What places should I visit in Sikkim?” to see destination-specific cards and a link that opens those recommendations on the trip map. |
 
-The demos use sample data. Use a personal account for real trips and a fresh demo copy for destructive walkthroughs such as closing a trip or removing an expense. The hosted environment serves the last deployment, so newly added features appear when their commit reaches Vercel Production.
+The demos use sample data. Use a personal account for real trips and a fresh demo copy to try closing a trip or removing an expense.
 
 ![Rajasthan demo overview showing the itinerary dates, Hawa Mahal, and trip totals](docs/overview.png)
 
@@ -40,7 +52,7 @@ Invites expire after seven days. When an active member opens **Members** after e
 
 | Feature | How it works | Where to try it |
 | --- | --- | --- |
-| Trip library | Lists your trips newest first, with the campus demos grouped separately. Password accounts keep access across browsers. Self-contained guest demos start from the same sample data. | **My trips** |
+| Trip library | The demo gallery shows destination photos, routes, and dates for the Rajasthan starter and five IIT Patna itineraries. Saved trips and demo copies appear in their own section. Password accounts keep access across browsers. | **My trips** |
 | Route planning | Build an itinerary with any number of intermediate stops. The Overview tracks progress through the trip’s dates. Insert one by entering its position, reorder existing stops, and remove stops while retaining expenses associated with archived stops. Record arrival, departure, duration, notes, and optional coordinates. | **Route → Add a stop** or **Edit stop** |
 | Per-leg travel modes | Select car/cab, bus, train, flight, bike/two-wheeler, or walking for each pair of consecutive stops. Editing the route preserves modes on unchanged adjacent stops. | **Route → Save mode** |
 | Shared expenses | Record a payer, amount, title, one of six categories, timestamp, optional stop, and notes. Quick-add presets start common entries such as hotel bills and cab fares. Mark prepaid reservations as fixed. | **Expenses → Add expense** |
@@ -75,17 +87,17 @@ The server compares the expense timestamp with every current and previous partic
 
 ### Shares use exact minor units
 
-Money is stored as integers in the currency’s smallest unit. ₹100 split equally three ways becomes ₹33.34, ₹33.33, and ₹33.33. Exact entries must add up to the full amount. Weighted shares use the requested proportions, then award the remaining units to the largest fractional remainders, using stable member IDs for ties. INR, USD, EUR, GBP, AED, SGD, JPY, and KWD are available. Each trip uses a single base currency and does not convert between currencies.
+Money is stored as integers in the currency’s smallest unit. ₹100 split equally three ways becomes ₹33.34, ₹33.33, and ₹33.33. Exact entries must add up to the full amount. Weighted shares use the requested proportions, then award the remaining units to the largest fractional remainders, using stable member IDs for ties. Each trip uses a base currency chosen from INR, USD, EUR, GBP, AED, SGD, JPY, and KWD.
 
 ### Settlement simplifies payments across the group
 
-A traveler’s net balance equals their total paid minus their allocated share. Someone who paid a bill and also participated receives their own share as consumption, never as a transfer to themselves. Circular debts cancel in the net calculation. The solver matches exact opposite balances first and searches for the most zero-sum groups among up to 18 remaining balances. Each group can settle independently, minimizing the total transfer count. For larger unmatched groups, a deterministic fallback clears the balances and the report marks that a shorter plan may exist. Money calculations run entirely in Python. Gemini only powers travel discovery.
+A traveler’s net balance equals their total paid minus their allocated share. The ledger counts the payer’s own share toward their consumption. Circular debts cancel in the net calculation. The solver matches exact opposite balances first and uses a bounded search for groups that can settle independently. It returns a reproducible transfer plan that clears every balance. Money calculations run entirely in Python. Gemini powers travel discovery.
 
 ![Rajasthan settlement showing ₹12,600 in total, each member’s balance, and suggested payments](docs/settlement.png)
 
 ### Version checks guard against overwritten edits
 
-A trip is stored as a versioned document. Each edit carries the version shown in the form and runs inside a write transaction. The server rejects a stale edit and prompts the editor to review the latest trip before submitting again. A live refresh prompt preserves the form while a traveler is typing. Changes that collide at save time may still need to be re-entered.
+A trip is stored as a versioned document. Each edit carries the version shown in the form and runs inside a write transaction. The version check protects newer changes from being overwritten by an older form. A live refresh prompt preserves the form while a traveler is typing.
 
 ## Stack and project structure
 
@@ -103,9 +115,6 @@ A trip is stored as a versioned document. Each edit carries the version shown in
 - [Storage adapter](web/database.py)
 - [Discovery and map data](web/discovery.py)
 - [Homepage configuration](web/site_config.py)
-- [Project record and evaluation checklist](docs/PROJECT_STATUS.md)
-- [Security review](security_best_practices_report.md)
-- [Security remediation checklist](docs/SECURITY_REMEDIATION_TASKS.md)
 
 ## Run locally
 
@@ -153,6 +162,20 @@ Hosted mode requires an exact public host, Secure cookies, and a shared database
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
+### Problem statement coverage
+
+| Brief section | How to verify it in TripSplit |
+| --- | --- |
+| **4.1 Trip and group management** | Create a trip with its origin, destination, dates, and currency. Join as a second account using the link, code, or QR. Review join and departure times in **Members** and compare what an admin and member can change. |
+| **4.2 Multi-stop routing** | In **Route**, insert Ajmer into the Rajasthan itinerary, record planned arrival and departure, and set a mode for each affected leg. Refresh the second account to see the shared route. |
+| **4.3 Expense tracking** | In **Expenses**, log a fixed booking, then try equal and exact splits among selected travelers. Change the expense date to see membership-aware defaults and check the admin override. Weighted splits are an extra. |
+| **4.4 Running balances** | Compare each traveler’s paid, share, and net amounts in **Members** before the trip closes. |
+| **4.5 End-of-trip settlement** | Close a separate Rajasthan demo as admin. Verify the **₹12,600** total, the daily and category breakdowns, who paid versus who consumed, and the three transfers. |
+| **4.6 Frontend and experience** | Use the workspace at phone width. Try expense presets, keyboard navigation, and the Discover loading and fallback messages. |
+| **4.7 Deployment and Section 8 deliverables** | Open the public site and the source repository from the links above. This README includes setup, environment settings, the walkthrough, screenshots, and the demo video. [Environment template](.env.example) |
+
+### Section 5 edge cases
+
 | Challenge case | What to check |
 | --- | --- |
 | Join mid-trip | Neha is excluded from the earlier Rajasthan costs and included in the Day 4 rental. |
@@ -165,18 +188,4 @@ Hosted mode requires an exact public host, Secure cookies, and a shared database
 | Insert a stop | Put Ajmer between Jaipur and Pushkar. The unchanged Delhi–Jaipur leg preserves its travel mode. |
 | Change a mode | Save a new vehicle for one leg and verify it appears in the other browser. |
 
-[Project verification record](docs/PROJECT_STATUS.md#verification-record) distinguishes live, local, and simulated evidence. Run the checklist in a fresh demo copy or a dedicated test trip.
-
-### Security audit and hardening
-
-An offline six-phase security audit (using `cloudflare/security-audit-skill`) reviewed the codebase at commit `8356909`, followed by non-UI backend and deployment hardening:
-
-- **Discovery quota IP scoping**: Live AI/Places discovery now enforces an HMAC-hashed per-IP quota alongside the per-user and global buckets so single-IP cookie rotation or self-service registration cannot exhaust the shared quota ([`web/security.py`](web/security.py), [`web/app.py`](web/app.py)).
-- **Timezone boundary validation**: `domain.instant()` verifies round-trip conversion back to the trip's `ZoneInfo` timezone so out-of-range offsets are rejected during validation instead of raising `OverflowError` on workspace views or CSV exports ([`web/domain.py`](web/domain.py)).
-- **Guest seat revocation**: `POST /trip/<tid>/switch-guest` deletes the discarded guest's `access` rows inside a write transaction before clearing the session cookie ([`web/app.py`](web/app.py)).
-- **Additional backend & packaging hardening**: Disabled `DEBUG`/`PROPAGATE_EXCEPTIONS`, aligned `PERMANENT_SESSION_LIFETIME` to 14 days, tightened `TRUSTED_HOSTS` and unknown-invite PIN quota checks, added `\t`/`\r` CSV formula prefixing, bounded upstream JSON reads and strict `googleMapsUri` validation ([`web/discovery.py`](web/discovery.py)), normalized `/join/` log redaction, excluded `.playwright-cli/` from Vercel bundles, and added `X-Content-Type-Options: nosniff` for `/sw.js` ([`vercel.json`](vercel.json), [`.vercelignore`](.vercelignore)).
-- **Verification**: All **43/43** offline unit and regression tests pass via `.venv/bin/python -m unittest discover -s tests -v`. Hosted `DATABASE_URL` TLS certificate verification (`sslmode=verify-full` vs `sslmode=require`) remains an owner-observed check on the live Vercel environment; see [the remediation checklist](docs/SECURITY_REMEDIATION_TASKS.md).
-
-## Credits
-
-The homepage motion draws from the [portfolio reference](https://github.com/mantrakhandelwaljee-lgtm/personal-portfolio) with the design owner’s permission. The [feature comparison reference](https://github.com/BanothSidharth/tripsplit-h2s) informed the workflow checklist. TripSplit implements those workflows in its own Flask application and interface. [Asset and map credits](public/static/assets/CREDITS.md) · [Leaflet license](public/static/vendor/leaflet-LICENSE)
+Run the checklist in a fresh demo copy or a dedicated test trip.

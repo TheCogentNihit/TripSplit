@@ -19,17 +19,17 @@ from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 from qrcode import make as make_qr
 from qrcode.image.svg import SvgPathFillImage
+from werkzeug.exceptions import TooManyRequests
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from . import database, domain as d
 from .accounts import (
-    DEMO_PROFILES, SCHEMA as ACCOUNT_SCHEMA, account_workspace, demo_workspace, ensure_demo_workspaces,
-    register_accounts, signed_in_account,
+    DEMO_ISSUER, DEMO_PROFILES, SCHEMA as ACCOUNT_SCHEMA, account_workspace, demo_account, demo_workspace,
+    ensure_demo_workspaces, register_accounts, replace_session, signed_in_account, start_browser_session,
 )
-from .demo_trips import COLLECTION
 from .discovery import SEARCH_CATEGORIES, discover_places, maps_link, normalize, resolve_request, suggest
 from .map_recommendations import route_recommendations, search_recommendations
-from .place_photos import stop_photo
+from .place_photos import DEMO_COVERS, stop_photo
 from .security import (
     CONTENT_SECURITY_POLICY, RATE_SCHEMA, PrivateRequestHandler, limit_public_action,
     reserve_discovery, signing_key,
@@ -191,6 +191,30 @@ def tab(tid,name='Overview'):
     return redirect(url_for('workspace',tid=tid,tab=name))
 
 @app.get('/')
+def start():
+    if g.account:
+        if g.account.issuer != DEMO_ISSUER:
+            return redirect(url_for('home'))
+        with closing(db()) as con:
+            return tab(account_workspace(con, g.account), 'Discover')
+
+    if request.method == 'HEAD':
+        return redirect(url_for('home'))
+    try:
+        limit_public_action(db, app.secret_key, request.remote_addr, 'demo-entry', 60, 1500)
+    except TooManyRequests:
+        return redirect(url_for('home'))
+
+    with closing(db()) as con, con:
+        database.begin_write(con)
+        trip_id = ensure_demo_workspaces(con)
+        aman = demo_account(con, 'demo-aman')
+        token = replace_session(con, aman.id)
+    start_browser_session(token)
+    return tab(trip_id, 'Discover')
+
+
+@app.get('/home')
 def home():
     featured_trip = None
     if g.account:
@@ -207,15 +231,21 @@ def service_worker():
 def library():
     with closing(db()) as con:
         trips = [
-            json.loads(row[0]) for row in con.execute(
-                'SELECT data FROM trips JOIN access ON trip=id WHERE "user"=?', (g.user,)
+            (json.loads(data), demo_key) for data, demo_key in con.execute(
+                """SELECT trips.data, demo_workspaces.name
+                   FROM trips JOIN access ON access.trip=trips.id
+                   LEFT JOIN demo_workspaces ON demo_workspaces.trip=trips.id
+                   WHERE access."user"=?""", (g.user,)
             )
         ]
-    trips.sort(key=lambda trip: trip['created_at'], reverse=True)
-    campus_demos = [trip for trip in trips if trip.get('demo_collection') == COLLECTION]
-    other_trips = [trip for trip in trips if trip.get('demo_collection') != COLLECTION]
+    trips.sort(key=lambda entry: entry[0]['created_at'], reverse=True)
+    shared_demos = {demo_key: trip for trip, demo_key in trips if demo_key}
+    demo_cards = [(shared_demos[key], cover) for key, cover in DEMO_COVERS.items() if key in shared_demos]
+    demo_copies = [trip for trip, demo_key in trips if not demo_key and trip.get('demo')]
+    personal_trips = [trip for trip, demo_key in trips if not demo_key and not trip.get('demo')]
     return render_template(
-        'library.html', trips=other_trips, campus_demos=campus_demos,
+        'library.html', trips=personal_trips, demo_cards=demo_cards, demo_copies=demo_copies,
+        copy_cover=DEMO_COVERS['rajasthan'],
         currencies=d.PRECISION, presets=TRIP_PRESETS,
     )
 

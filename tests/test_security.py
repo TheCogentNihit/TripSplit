@@ -14,7 +14,7 @@ from web.security import RATE_SCHEMA, limit_public_action, reserve_discovery, si
 class SecurityTests(unittest.TestCase):
     def test_response_policy_and_cookie_attributes(self):
         client = server.app.test_client()
-        response = client.get("/")
+        response = client.get("/home")
         policy = response.headers["Content-Security-Policy"]
         self.assertIn("script-src 'self'", policy)
         self.assertIn("form-action 'self';", policy)
@@ -27,12 +27,12 @@ class SecurityTests(unittest.TestCase):
         invite = client.get("/join/" + "a" * 24)
         self.assertEqual(invite.headers["Referrer-Policy"], "no-referrer")
         with patch.dict(server.app.config, {"SESSION_COOKIE_SECURE": True}):
-            hosted = server.app.test_client().get("/", base_url="https://localhost")
+            hosted = server.app.test_client().get("/home", base_url="https://localhost")
         self.assertIn("Secure", hosted.headers["Set-Cookie"])
 
     def test_write_requires_a_valid_form_token(self):
         client = server.app.test_client()
-        client.get("/")
+        client.get("/home")
         for form in ({}, {"csrf": "incorrect"}, {"csrf": "चेक"}):
             response = client.post("/create", data={**form, "demo": "1"})
             self.assertEqual(response.status_code, 403)
@@ -68,7 +68,7 @@ class SecurityTests(unittest.TestCase):
                 with patch.object(server, "limit_public_action", side_effect=lower_limit):
                     for expected in (302, 429):
                         client = server.app.test_client()
-                        client.get("/")
+                        client.get("/home")
                         with client.session_transaction() as session:
                             csrf = session["csrf"]
                         result = client.post("/create", data={"csrf": csrf, "demo": "1"})
@@ -83,7 +83,7 @@ class SecurityTests(unittest.TestCase):
             with patch.object(server, "state", Path(directory)):
                 server.init_db()
                 client = server.app.test_client()
-                client.get("/")
+                client.get("/home")
                 with client.session_transaction() as session:
                     csrf = session["csrf"]
                 trip_path = client.post("/create", data={"csrf": csrf, "demo": "1"}).location.split("?")[0]

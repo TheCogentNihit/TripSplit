@@ -154,7 +154,7 @@ class CollaborationTests(unittest.TestCase):
                 admin=server.app.test_client()
                 guest=server.app.test_client()
                 def token(client):
-                    client.get('/')
+                    client.get('/home')
                     with client.session_transaction() as session:
                         return session['csrf']
                 a,b=token(admin),token(guest)
@@ -195,7 +195,7 @@ class CollaborationTests(unittest.TestCase):
             with patch.object(server, 'state', Path(temp)):
                 server.init_db()
                 admin = server.app.test_client()
-                admin.get('/')
+                admin.get('/home')
                 with admin.session_transaction() as session:
                     csrf = session['csrf']
                 path = admin.post('/create', data={'csrf': csrf, 'demo': '1'}).location.split('?')[0]

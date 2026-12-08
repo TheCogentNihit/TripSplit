@@ -88,7 +88,7 @@ function cover(node, tile) {
 function openLogin(link) {
   const form = login.querySelector('form');
   const tile = link.classList.contains('landing-tile') ? link : null;
-  form.elements.section.value = link.dataset.section || 'Overview';
+  form.elements.section.value = link.dataset.section || '';
   sourceLink = link;
   activeTile = tile;
   if (tile) cover(login, tile);

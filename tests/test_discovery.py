@@ -21,7 +21,7 @@ class DiscoveryTests(unittest.TestCase):
         contexts.enter_context(patch.dict(os.environ, clear=True))
         server.init_db()
         self.client = server.app.test_client()
-        self.client.get("/")
+        self.client.get("/home")
         with self.client.session_transaction() as session:
             self.csrf = session["csrf"]
         response = self.client.post("/create", data={"csrf": self.csrf, "demo": "1"})
@@ -213,7 +213,7 @@ class DiscoveryTests(unittest.TestCase):
                 with patch("web.discovery.urlopen", side_effect=lambda *a, **kw: io.StringIO(json.dumps(wire))) as transport:
                     for idx, should_call in enumerate((True, False)):
                         guest = server.app.test_client()
-                        guest.get("/", environ_base=env)
+                        guest.get("/home", environ_base=env)
                         with guest.session_transaction() as session:
                             csrf = session["csrf"]
                         created = guest.post("/create", data={"csrf": csrf, "demo": "1"}, environ_base=env).location.split("?")[0]
@@ -232,7 +232,7 @@ class DiscoveryTests(unittest.TestCase):
 
                     for idx, should_call in enumerate((True, False, False)):
                         reg = server.app.test_client()
-                        reg.get("/", environ_base=env)
+                        reg.get("/home", environ_base=env)
                         with reg.session_transaction() as session:
                             csrf = session["csrf"]
                         reg.post("/auth/register", data={
@@ -259,7 +259,7 @@ class DiscoveryTests(unittest.TestCase):
                             self.assertIn("reached its hourly limit", res.text)
 
                     victim = server.app.test_client()
-                    victim.get("/", environ_base={"REMOTE_ADDR": "203.0.113.5"})
+                    victim.get("/home", environ_base={"REMOTE_ADDR": "203.0.113.5"})
                     with victim.session_transaction() as session:
                         vcsrf = session["csrf"]
                     vcreated = victim.post("/create", data={"csrf": vcsrf, "demo": "1"}, environ_base={"REMOTE_ADDR": "203.0.113.5"}).location.split("?")[0]

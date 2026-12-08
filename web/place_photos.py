@@ -1,4 +1,4 @@
-"""Locally bundled map photos and their Wikimedia Commons attribution."""
+"""Locally bundled destination photos and their Wikimedia Commons attribution."""
 
 from urllib.parse import quote
 
@@ -73,6 +73,16 @@ PLACE_PHOTOS = {
         "Shivamsetu", "Bihar_Museum.jpg",
     ),
 }
+
+DEMO_COVERS = {
+    "rajasthan": PLACE_PHOTOS["hawa mahal"],
+    "iitp-sikkim": PLACE_PHOTOS["rumtek monastery"],
+    "iitp-arunachal": PLACE_PHOTOS["tawang monastery"],
+    "iitp-rajasthan": PLACE_PHOTOS["jaisalmer fort"],
+    "iitp-odisha": PLACE_PHOTOS["konark sun temple"],
+    "iitp-varanasi": PLACE_PHOTOS["dashashwamedh ghat"],
+}
+
 
 STOP_PHOTOS = {
     "jaipur": "hawa mahal",

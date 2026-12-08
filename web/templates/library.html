@@ -1,38 +1,95 @@
 {% extends 'base.html' %}
 {% block title %}Your trips · {{config.SITE.name}}{% endblock %}
 {% block page_class %}trip-home{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{url_for('static', filename='library.css')}}">
+{% endblock %}
 {% block body %}
-<main>
-  <section class="library shell" id="library">
-    {% macro trip_row(t) %}
-      <a class="trip-row" href="{{url_for('workspace', tid=t.id)}}">
-        <strong>{{t.name}}</strong><span>{% if t.closed %}Closed · {% elif t.demo %}Demo · {% endif %}{{t.stops|length}} stops · {{t.start}} — {{t.end}}</span>
-      </a>
-    {% endmacro %}
-    <div class="title-line">
-      <h2>Your trips</h2>
-      <a class="button" href="{{url_for('join_by_code')}}">Join by code</a>
+{% macro demo_card(trip, cover, loading='lazy') %}
+  <li>
+    <a class="demo-card" href="{{url_for('workspace', tid=trip.id)}}" aria-labelledby="title-{{trip.id}}">
+      <figure class="demo-card-photo">
+        <img src="{{url_for('static', filename='assets/places/' + cover.filename)}}" alt="{{cover.alt}}" loading="{{loading}}" decoding="async">
+        <figcaption>{{cover.subject}}</figcaption>
+      </figure>
+      <div class="demo-card-body">
+        <h3 id="title-{{trip.id}}">{{trip.name}}</h3>
+        <p class="demo-route">{{trip.stops[0].name}} <span aria-hidden="true">→</span><span class="visually-hidden"> to </span> {{trip.stops[-1].name}}</p>
+        <div class="demo-card-footer">
+          <div>
+            <p>{{trip.stops|length}} stops{% if trip.closed %} · Closed{% endif %}</p>
+            <p><time datetime="{{trip.start}}">{{trip.start}}</time> – <time datetime="{{trip.end}}">{{trip.end}}</time></p>
+          </div>
+          <span class="demo-card-arrow" aria-hidden="true">↗</span>
+        </div>
+      </div>
+    </a>
+  </li>
+{% endmacro %}
+<main class="trip-library" id="library">
+  <header class="library-hero">
+    <div class="library-heading">
+      <h1>Your trips</h1>
+      <div class="library-actions">
+        <a class="button primary" href="#create">Create trip</a>
+        <a class="button" href="{{url_for('join_by_code')}}">Join by code</a>
+      </div>
+    </div>
+    <div class="library-hero-shapes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  </header>
+
+  {% if demo_cards %}
+  <section class="library-section" aria-labelledby="demo-heading">
+    <div class="library-section-header">
+      <div>
+        <h2 id="demo-heading">Demo trips</h2>
+        <p>Explore the Rajasthan starter trip and the IIT Patna demo trips.</p>
+      </div>
       <form method="post" action="{{url_for('create')}}">
         <input type="hidden" name="csrf" value="{{session.csrf}}">
         <button name="demo" value="1">New demo copy</button>
       </form>
-      {% if trips or campus_demos %}
-        <a class="button" href="#create">Create trip</a>
+    </div>
+    <ul class="demo-grid">
+      {% for trip, cover in demo_cards %}
+        {{demo_card(trip, cover, 'eager' if loop.first else 'lazy')}}
+      {% endfor %}
+    </ul>
+    <a class="library-photo-credit" href="{{url_for('static', filename='assets/CREDITS.md')}}#map-preview-photographs">Photo credits</a>
+  </section>
+  {% endif %}
+
+  <section class="library-section" aria-labelledby="saved-trips-heading">
+    <div class="library-section-header">
+      <h2 id="saved-trips-heading">Your saved trips</h2>
+      {% if not demo_cards %}
+      <form method="post" action="{{url_for('create')}}">
+        <input type="hidden" name="csrf" value="{{session.csrf}}">
+        <button name="demo" value="1">New demo copy</button>
+      </form>
       {% endif %}
     </div>
-    {% for t in trips %}{{trip_row(t)}}{% endfor %}
-    {% if not trips and not campus_demos %}
-      <p>Your saved trips will appear here.</p>
+    {% for trip in trips %}
+      <a class="trip-row library-trip-row" href="{{url_for('workspace', tid=trip.id)}}">
+        <strong>{{trip.name}}</strong>
+        <span>{% if trip.closed %}Closed · {% endif %}{{trip.stops|length}} stops · {{trip.start}} — {{trip.end}}</span>
+      </a>
+    {% endfor %}
+    {% if demo_copies %}
+      <h3 class="library-copy-heading">Demo copies</h3>
+      <ul class="demo-grid">
+        {% for trip in demo_copies %}{{demo_card(trip, copy_cover)}}{% endfor %}
+      </ul>
+      {% if not demo_cards %}
+      <a class="library-photo-credit" href="{{url_for('static', filename='assets/CREDITS.md')}}#map-preview-photographs">Photo credits</a>
+      {% endif %}
+    {% elif not trips %}
+      <p class="library-empty">Trips you create or join will appear here.</p>
     {% endif %}
-    {% if campus_demos %}
-      <div class="campus-demos">
-        <h2>IIT Patna demo trips</h2>
-        {% for t in campus_demos %}{{trip_row(t)}}{% endfor %}
-      </div>
-    {% endif %}
+  </section>
 
-    <section id="create">
-      <h2>Create a trip</h2>
+  <section class="library-section library-create" id="create" aria-labelledby="create-trip-heading">
+      <h2 id="create-trip-heading">Create a trip</h2>
       {% if not g.account %}
         <p>Sign in to create a trip and access it on another device.</p>
         <a class="button primary" href="{{url_for('auth.register', next='/trips#create')}}">Create account</a>
@@ -62,7 +119,6 @@
         <button class="primary">Create trip</button>
       </form>
       {% endif %}
-    </section>
   </section>
 </main>
 {% endblock %}

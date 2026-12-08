@@ -3,13 +3,13 @@
 <link rel="icon" href="{{url_for('static', filename=config.SITE.favicon)}}"><title>{% block title %}{{config.SITE.name}}{% endblock %}</title><link rel="stylesheet" href="{{url_for('static',filename='site.css')}}">
 <link rel="stylesheet" href="{{url_for('static',filename='workspace.css')}}">
 {% block head %}{% endblock %}<script defer src="{{url_for('static',filename='site.js')}}"></script></head>
-<body class="{% block page_class %}{% endblock %}"><header class="mast"><a href="/" class="brand" aria-label="{{config.SITE.name}} home"><i aria-hidden="true">◒</i> {{config.SITE.name}}</a>
+<body class="{% block page_class %}{% endblock %}"><header class="mast"><a href="{{url_for('home')}}" class="brand" aria-label="{{config.SITE.name}} home"><i aria-hidden="true">◒</i> {{config.SITE.name}}</a>
 {% block header %}{% endblock %}
 <details class="menu">
   <summary aria-label="Workspace menu">{{g.account.name[:2]|upper if g.account else config.SITE.initials}}</summary>
   <div>
     {% if g.account %}<span class="menu-account">{{g.account.name}}</span>{% endif %}
-    <a href="/">Trip home</a>
+    <a href="{{url_for('home')}}">Trip home</a>
     <a href="{{url_for('library')}}">My trips</a>
     <a href="{{url_for('library', _anchor='create')}}">Create trip</a>
     <a href="{{url_for('join_by_code')}}">Join by code</a>
