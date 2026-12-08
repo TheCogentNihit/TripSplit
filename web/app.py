@@ -19,13 +19,12 @@ from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 from qrcode import make as make_qr
 from qrcode.image.svg import SvgPathFillImage
-from werkzeug.exceptions import TooManyRequests
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from . import database, domain as d
 from .accounts import (
-    DEMO_ISSUER, DEMO_PROFILES, SCHEMA as ACCOUNT_SCHEMA, account_workspace, demo_account, demo_workspace,
-    ensure_demo_workspaces, register_accounts, replace_session, signed_in_account, start_browser_session,
+    DEMO_PROFILES, SCHEMA as ACCOUNT_SCHEMA, account_workspace, demo_workspace,
+    ensure_demo_workspaces, register_accounts, signed_in_account,
 )
 from .discovery import SEARCH_CATEGORIES, discover_places, maps_link, normalize, resolve_request, suggest
 from .map_recommendations import route_recommendations, search_recommendations
@@ -192,26 +191,7 @@ def tab(tid,name='Overview'):
 
 @app.get('/')
 def start():
-    if g.account:
-        if g.account.issuer != DEMO_ISSUER:
-            return redirect(url_for('home'))
-        with closing(db()) as con:
-            return tab(account_workspace(con, g.account), 'Discover')
-
-    if request.method == 'HEAD':
-        return redirect(url_for('home'))
-    try:
-        limit_public_action(db, app.secret_key, request.remote_addr, 'demo-entry', 60, 1500)
-    except TooManyRequests:
-        return redirect(url_for('home'))
-
-    with closing(db()) as con, con:
-        database.begin_write(con)
-        trip_id = ensure_demo_workspaces(con)
-        aman = demo_account(con, 'demo-aman')
-        token = replace_session(con, aman.id)
-    start_browser_session(token)
-    return tab(trip_id, 'Discover')
+    return redirect(url_for('home' if g.account else 'auth.login'))
 
 
 @app.get('/home')

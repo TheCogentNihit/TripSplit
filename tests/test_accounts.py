@@ -46,21 +46,29 @@ class AccountTests(unittest.TestCase):
             "password": password, "confirm": password, **overrides,
         })
 
-    def test_site_opens_aman_discover_and_preserves_other_accounts(self):
+    def test_site_opens_sign_in_and_preserves_existing_sessions(self):
         visitor, riya, traveler = (server.app.test_client() for _ in range(3))
         landing = visitor.get("/", follow_redirects=True)
         self.assertEqual(landing.status_code, 200)
-        self.assertEqual(landing.request.args["tab"], "Discover")
-        self.assertIn("Discover · Rajasthan Trip", landing.text)
-        self.assertIn('<span class="menu-account">Aman</span>', landing.text)
-        self.assertIn("Get suggestions", landing.text)
+        self.assertEqual(landing.request.path, "/auth/login")
+        self.assertIn("Sign in to TripSplit", landing.text)
+        self.assertIn("Use Aman", landing.text)
+        self.assertIn("Use Riya", landing.text)
         with visitor.session_transaction() as session:
-            first_token = session["account_token"]
-        visitor.get("/")
-        with visitor.session_transaction() as session:
-            self.assertEqual(session["account_token"], first_token)
-        self.assertEqual(self.login(riya, index=1).status_code, 302)
-        self.assertIn('<span class="menu-account">Riya</span>', riya.get("/", follow_redirects=True).text)
+            self.assertNotIn("account_token", session)
+        with closing(server.db()) as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM account_sessions").fetchone()[0], 0)
+            self.assertEqual(con.execute("SELECT count(*) FROM trips").fetchone()[0], 0)
+
+        for index, client in enumerate((visitor, riya)):
+            result = self.login(client, index=index)
+            self.assertTrue(result.location.endswith("?tab=Discover"))
+            self.assertIn("Discover · Rajasthan Trip", client.get(result.location).text)
+            with client.session_transaction() as session:
+                token = session["account_token"]
+            self.assertEqual(client.get("/").location, "/home")
+            with client.session_transaction() as session:
+                self.assertEqual(session["account_token"], token)
         self.assertEqual(self.register(traveler, "personal-account").status_code, 302)
         self.assertEqual(traveler.get("/").location, "/home")
         with closing(server.db()) as con:
