@@ -46,36 +46,35 @@ class AccountTests(unittest.TestCase):
             "password": password, "confirm": password, **overrides,
         })
 
-    def test_site_opens_animated_home_before_sign_in_and_preserves_sessions(self):
+    def test_site_opens_trip_library_as_aman_and_preserves_other_sessions(self):
         visitor, riya, traveler = (server.app.test_client() for _ in range(3))
-        landing = visitor.get("/")
-        self.assertEqual(landing.status_code, 200)
-        self.assertIn('<nav class="landing-tiles"', landing.text)
-        self.assertIn('href="/auth/login"', landing.text)
-        self.assertRegex(landing.text, r'<dialog class="landing-login"[^>]*aria-labelledby="login-title"\s*>')
-        sign_in = visitor.get("/auth/login")
-        self.assertIn("Sign in to TripSplit", sign_in.text)
-        self.assertIn("Use Aman", sign_in.text)
-        self.assertIn("Use Riya", sign_in.text)
-        with visitor.session_transaction() as session:
-            self.assertNotIn("account_token", session)
+        self.assertEqual(visitor.head("/").location, "/home")
+        home = visitor.get("/home")
+        self.assertIn('<nav class="landing-tiles"', home.text)
+        self.assertIn('href="/auth/login"', home.text)
         with closing(server.db()) as con:
             self.assertEqual(con.execute("SELECT count(*) FROM account_sessions").fetchone()[0], 0)
             self.assertEqual(con.execute("SELECT count(*) FROM trips").fetchone()[0], 0)
 
-        for index, client in enumerate((visitor, riya)):
-            result = self.login(client, index=index)
-            self.assertTrue(result.location.endswith("?tab=Discover"))
-            self.assertIn("Discover · Rajasthan Trip", client.get(result.location).text)
-            with client.session_transaction() as session:
-                token = session["account_token"]
-            self.assertIn('action="/auth/logout"', client.get("/").text)
-            with client.session_transaction() as session:
-                self.assertEqual(session["account_token"], token)
+        landing = visitor.get("/", follow_redirects=True)
+        self.assertEqual(landing.request.path, "/trips")
+        self.assertIn("<h1>Your trips</h1>", landing.text)
+        self.assertIn("Signed in as Aman · Public demo account", landing.text)
+        self.assertEqual(landing.text.count('class="demo-card"'), 6)
+        with visitor.session_transaction() as session:
+            token = session["account_token"]
+        self.assertEqual(visitor.get("/").location, "/trips")
+        with visitor.session_transaction() as session:
+            self.assertEqual(session["account_token"], token)
+
+        result = self.login(riya, index=1)
+        self.assertTrue(result.location.endswith("?tab=Discover"))
+        self.assertIn("Discover · Rajasthan Trip", riya.get(result.location).text)
+        self.assertIn("Signed in as Riya · Public demo account", riya.get("/", follow_redirects=True).text)
         self.assertEqual(self.register(traveler, "personal-account").status_code, 302)
-        self.assertIn('action="/auth/logout"', traveler.get("/").text)
-        with closing(server.db()) as con:
-            self.assertEqual(con.execute("SELECT count(*) FROM trips").fetchone()[0], 6)
+        saved = traveler.get("/", follow_redirects=True)
+        self.assertIn('<span class="menu-account">Personal-account</span>', saved.text)
+        self.assertNotIn('class="demo-card"', saved.text)
 
     def test_invite_code_qr_and_guest_seat_recovery(self):
         owner, first_device, second_device = (server.app.test_client() for _ in range(3))
@@ -387,7 +386,11 @@ class AccountTests(unittest.TestCase):
         self.assertIn('role="status">You’re signed out.', home.text)
         self.assertIn('href="/auth/login"', home.text)
         self.assertNotIn('action="/auth/logout"', home.text)
-        self.assertNotIn('You’re signed out.', user.get("/").text)
+        landing = user.get("/", follow_redirects=True)
+        self.assertEqual(landing.request.path, "/home")
+        self.assertNotIn('You’re signed out.', landing.text)
+        with user.session_transaction() as session:
+            self.assertNotIn("account_token", session)
         self.assertEqual(user.get(response.location).status_code, 404)
         user.set_cookie(cookie_name, cookie)
         self.assertEqual(user.get(response.location).status_code, 404)

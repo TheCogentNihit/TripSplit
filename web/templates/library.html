@@ -30,6 +30,7 @@
   <header class="library-hero">
     <div class="library-heading">
       <h1>Your trips</h1>
+      {% if public_demo %}<p class="library-account">Signed in as {{g.account.name}} · Public demo account</p>{% endif %}
       <div class="library-actions">
         <a class="button primary" href="#create">Create trip</a>
         <a class="button" href="{{url_for('join_by_code')}}">Join by code</a>

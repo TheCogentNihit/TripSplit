@@ -278,6 +278,8 @@ def register_accounts(app, connect, tabs):
         with closing(connect()) as con, con:
             revoke_session(con)
         reset_browser_session()
+        session["skip_demo_entry"] = True
+        session.permanent = True
         if request.form.get("switch"):
             return redirect(url_for("auth.login", next=next_path) if next_path else url_for("auth.login"))
         flash("You’re signed out.", "signed-out")
