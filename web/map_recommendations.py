@@ -7,8 +7,11 @@ from .travel_data import GUIDE
 
 
 def map_card(card, city, category, area_coords):
+    """Normalize a guide, saved, or generated recommendation card for map rendering."""
     coords = card.get("coords")
     generated = card.get("generated", False)
+    # Generated ideas have no verified coordinates or bundled photos, so fall back to city-level
+    # coordinates (precise=False) and omit photos rather than attaching unverified pins or imagery.
     if generated:
         coords = None
     return {
@@ -29,6 +32,7 @@ def map_card(card, city, category, area_coords):
 
 
 def route_recommendations(stops):
+    """Collect deduplicated guide and saved place cards across all trip route stops."""
     recommendations = []
     for stop in stops:
         city = stop["name"]
@@ -51,7 +55,9 @@ def route_recommendations(stops):
 
 
 def search_recommendations(cards, city, category, route_stop):
+    """Convert search result cards into map recommendations, excluding third-party provider cards."""
     coords = route_stop["coords"] if route_stop else COORDS.get(normalize(city))
+    # Exclude Google Places provider cards so transient external results are not persisted into map state.
     return [
         map_card(card, city, category, coords)
         for card in cards

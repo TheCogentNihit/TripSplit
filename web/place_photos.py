@@ -6,6 +6,7 @@ LICENSE = "https://creativecommons.org/licenses/by-sa/4.0/"
 
 
 def photo(filename, subject, alt, author, original):
+    """Build a bundled local photo metadata record with Wikimedia Commons attribution."""
     return {
         "filename": f"{filename}.webp",
         "subject": subject,
@@ -100,4 +101,5 @@ STOP_PHOTOS = {
 
 
 def stop_photo(name):
+    """Return the bundled cover photo metadata for a normalized stop name, or None."""
     return PLACE_PHOTOS.get(STOP_PHOTOS.get(" ".join(name.casefold().split())))

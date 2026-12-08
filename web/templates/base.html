@@ -3,11 +3,13 @@
 <link rel="icon" href="{{url_for('static', filename=config.SITE.favicon)}}"><title>{% block title %}{{config.SITE.name}}{% endblock %}</title><link rel="stylesheet" href="{{url_for('static',filename='site.css')}}">
 <link rel="stylesheet" href="{{url_for('static',filename='workspace.css')}}">
 {% block head %}{% endblock %}<script defer src="{{url_for('static',filename='site.js')}}"></script></head>
-<body class="{% block page_class %}{% endblock %}"><header class="mast"><a href="{{url_for('home')}}" class="brand" aria-label="{{config.SITE.name}} home"><i aria-hidden="true">◒</i> {{config.SITE.name}}</a>
+<body class="{% block page_class %}{% endblock %}">
+<a class="skip-link" href="#main-content">Skip to main content</a>
+<header class="mast"><a href="{{url_for('home')}}" class="brand" aria-label="{{config.SITE.name}} home"><i aria-hidden="true">◒</i> {{config.SITE.name}}</a>
 {% block header %}{% endblock %}
 <details class="menu">
   <summary aria-label="Workspace menu">{{g.account.name[:2]|upper if g.account else config.SITE.initials}}</summary>
-  <div>
+  <nav aria-label="Workspace navigation">
     {% if g.account %}<span class="menu-account">{{g.account.name}}</span>{% endif %}
     <a href="{{url_for('home')}}">Trip home</a>
     <a href="{{url_for('library')}}">My trips</a>
@@ -25,7 +27,8 @@
       <a href="{{url_for('auth.login')}}">Sign in</a>
       <a href="{{url_for('auth.register')}}">Create account</a>
     {% endif %}
-  </div>
+  </nav>
 </details></header>
 {% for category, msg in get_flashed_messages(with_categories=true) %}<p class="notice {{category}}" role="{{'status' if category=='settled' else 'alert'}}">{{msg}}</p>{% endfor %}
+<span class="visually-hidden" aria-live="polite" data-live-status></span>
 {% block body %}{% endblock %}</body></html>

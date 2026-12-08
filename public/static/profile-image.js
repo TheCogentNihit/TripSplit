@@ -1,3 +1,7 @@
+/**
+ * Client-side profile avatar picker, square cropper, and localStorage persistence.
+ */
+
 const menu = document.querySelector('.landing-menu');
 const avatar = menu.querySelector('summary img');
 const changeButton = menu.querySelector('[data-profile-change]');
@@ -11,12 +15,21 @@ const maxFileSize = 8 * 1024 * 1024;
 const imageSize = 192;
 let saving = false;
 
+/**
+ * Display a validated custom WebP/PNG data URL or fall back to the default avatar.
+ * @param {unknown} image
+ */
 function showImage(image) {
-  const isCustom = image && /^data:image\/(webp|png);base64,/.test(image);
+  const isCustom = typeof image === 'string' && /^data:image\/(webp|png);base64,[A-Za-z0-9+/=]+$/.test(image);
   avatar.src = isCustom ? image : defaultImage;
   resetButton.hidden = !isCustom;
 }
 
+/**
+ * Center-crop and re-encode an uploaded image file into a 192x192 WebP data URL.
+ * @param {File} file
+ * @returns {Promise<string>}
+ */
 async function cropImage(file) {
   const bitmap = await createImageBitmap(file);
   try {
@@ -27,6 +40,7 @@ async function cropImage(file) {
       bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side,
       0, 0, imageSize, imageSize,
     );
+    // Re-encoding via <canvas> strips source metadata/EXIF and guarantees a bounded raster WebP/PNG payload.
     return canvas.toDataURL('image/webp', .88);
   } finally {
     bitmap.close();

@@ -1,17 +1,61 @@
+/**
+ * Shared workspace interactions: menu keyboard/click dismissal, clipboard copy,
+ * discovery submission state, trip builder presets, live split previews,
+ * background version polling, and category donut chart rendering.
+ */
+
+// ── Navigation menu & session cleanup ───────────────────────────────────────
+
+const workspaceMenu = document.querySelector('.menu');
+if (workspaceMenu) {
+  const summary = workspaceMenu.querySelector('summary');
+  document.addEventListener('click', (event) => {
+    if (workspaceMenu.open && !workspaceMenu.contains(event.target)) {
+      workspaceMenu.open = false;
+    }
+  });
+  workspaceMenu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && workspaceMenu.open) {
+      workspaceMenu.open = false;
+      summary?.focus();
+    }
+  });
+}
+
+document.addEventListener('submit', (event) => {
+  const action = event.target?.getAttribute?.('action') || '';
+  if (!action.endsWith('/auth/logout') && !action.endsWith('/switch-guest')) return;
+  try {
+    // Clear tab-scoped discovery caches so a signed-out or switched guest session cannot read prior trip data.
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('tripsplit.recommendations:')) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors when sessionStorage is unavailable.
+  }
+});
+
+// ── Expense drawer & clipboard copy buttons ─────────────────────────────────
+
 const expense = document.querySelector('#expense-form');
 if (expense && location.hash === '#entry') expense.closest('details').open = true;
 document.querySelector('.mobile-expense-action')?.addEventListener('click', () => {
   expense.closest('details').open = true;
 });
 
+const liveStatus = document.querySelector('[data-live-status]');
 for (const button of document.querySelectorAll('[data-copy]')) {
+  let resetTimer;
   button.addEventListener('click', async () => {
     const source = document.querySelector(button.dataset.copy);
     const value = source.value ?? source.textContent;
-    const original = button.textContent;
+    const original = button.dataset.copyLabel || button.textContent;
+    button.dataset.copyLabel = original;
+    let feedback;
     try {
       await navigator.clipboard.writeText(value);
-      button.textContent = 'Copied';
+      feedback = 'Copied';
     } catch {
       if (source.matches('input, textarea')) {
         source.focus();
@@ -23,21 +67,36 @@ for (const button of document.querySelectorAll('[data-copy]')) {
         selection.removeAllRanges();
         selection.addRange(range);
       }
-      button.textContent = 'Copy the selected text';
+      feedback = 'Copy the selected text';
     }
-    setTimeout(() => { button.textContent = original; }, 1800);
+    button.textContent = feedback;
+    if (liveStatus) liveStatus.textContent = feedback;
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => {
+      button.textContent = original;
+      if (liveStatus) liveStatus.textContent = '';
+    }, 1800);
   });
 }
+
+// ── Discover search submission ──────────────────────────────────────────────
+
 document.querySelector('[data-discover]')?.addEventListener('submit', (event) => {
   event.target.querySelector('[role=status]').textContent = 'Finding places…';
-  // Keep the clicked quick-search value in the submitted form.
+  // Disable only [data-suggest] to prevent double submits; quick-search submitters carry
+  // name="quick" and value, which browsers omit from the POST body if disabled before submit.
   if (event.submitter?.matches('[data-suggest]')) event.submitter.disabled = true;
 });
+
+// ── Trip preset builder ─────────────────────────────────────────────────────
 
 const tripBuilder = document.querySelector('[data-trip-builder]');
 if (tripBuilder) {
   const template = tripBuilder.elements.preset;
   const summary = tripBuilder.querySelector('[data-template-summary]');
+  /**
+   * Populate empty or previously templated trip fields from the chosen preset.
+   */
   function applyTemplate() {
     const option = template.selectedOptions[0];
     for (const field of ['name', 'origin', 'destination']) {
@@ -55,6 +114,8 @@ if (tripBuilder) {
   template.addEventListener('change', applyTemplate);
   applyTemplate();
 }
+
+// ── Expense quick presets & dynamic split preview ───────────────────────────
 
 const expenseQuick = document.querySelector('.expense-quick');
 if (expense && expenseQuick) {
@@ -91,13 +152,20 @@ for (const form of document.querySelectorAll('.expense-form')) {
   const scale = 10 ** Number(form.dataset.precision);
   const formatter = new Intl.NumberFormat(undefined, {style: 'currency', currency: form.dataset.currency});
 
+  /**
+   * Check participants whose membership periods cover the expense timestamp.
+   */
   function selectEligible() {
+    // Match the server's inclusive join and exclusive departure boundaries.
     const when = time.value.length === 16 ? time.value + ':00' : time.value;
     for (const {box, periods} of participants) {
       box.checked = periods.some(([joined, left]) => when >= joined && (!left || when < left));
     }
   }
 
+  /**
+   * Recompute participant visibility and live minor-unit split preview amounts.
+   */
   function refreshPreview() {
     const automatic = form.elements.audience.value === 'auto';
     const mode = automatic ? 'Equal' : modeSelect.value;
@@ -129,6 +197,7 @@ for (const form of document.querySelectorAll('.expense-form')) {
     if (mode === 'Exact') {
       shares = selected.map(({exact}) => Math.round(Number(exact.value) * scale));
     } else {
+      // Allocate in integer minor units using the same remainder order as the server.
       const units = BigInt(unitCount);
       const weights = selected.map(({weight}) => mode === 'Shares' ? BigInt(weight.value) : 1n);
       const totalWeight = weights.reduce((a, b) => a + b);
@@ -156,6 +225,8 @@ for (const form of document.querySelectorAll('.expense-form')) {
   refreshPreview();
 }
 
+// ── Live workspace sync polling ─────────────────────────────────────────────
+
 const workspace = document.querySelector('[data-sync-url]');
 if (workspace) {
   let dirty = false;
@@ -163,11 +234,15 @@ if (workspace) {
   let timer;
   const notice = workspace.querySelector('[data-sync-notice]');
   const summaryView = ['Overview', 'Settlement', 'Activity'].includes(workspace.dataset.tripSection);
+  // A new trip version can refresh a summary automatically, while edits stay on screen.
   workspace.addEventListener('input', (event) => {
     if (event.target.form) dirty = true;
   });
   workspace.addEventListener('submit', () => { dirty = true; });
   notice.querySelector('button').addEventListener('click', () => location.reload());
+  /**
+   * Poll the trip version endpoint and reload or surface a refresh notice on change.
+   */
   async function checkTrip() {
     if (document.hidden || checking) return;
     checking = true;
@@ -188,6 +263,9 @@ if (workspace) {
       checking = false;
     }
   }
+  /**
+   * Start or pause version polling based on tab visibility and notice state.
+   */
   function schedulePolling() {
     clearInterval(timer);
     if (!document.hidden && notice.hidden) timer = setInterval(checkTrip, 5000);
@@ -195,6 +273,8 @@ if (workspace) {
   document.addEventListener('visibilitychange', schedulePolling);
   schedulePolling();
 }
+
+// ── Category breakdown donut chart ──────────────────────────────────────────
 
 const donut = document.querySelector('[data-category-chart]');
 if (donut) {
@@ -206,6 +286,10 @@ if (donut) {
     donut.hidden = false;
     const center = donut.width / 2;
     const startAngle = -Math.PI / 2;
+    /**
+     * Draw category arcs up to the normalized animation progress [0, 1].
+     * @param {number} progress
+     */
     function drawChart(progress) {
       ctx.clearRect(0, 0, donut.width, donut.height);
       let angle = startAngle;
@@ -222,6 +306,10 @@ if (donut) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) drawChart(1);
     else {
       const start = performance.now();
+      /**
+       * Step the donut chart sweep animation frame-by-frame.
+       * @param {number} now
+       */
       function animate(now) {
         const progress = Math.min(1, (now - start) / 450);
         drawChart(progress);

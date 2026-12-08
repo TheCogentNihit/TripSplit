@@ -16,6 +16,8 @@
   <script type="module" src="{{url_for('static', filename='profile-image.js')}}"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header class="landing-header">
   <details class="landing-menu">
     <summary aria-label="{{site.name}} menu">
       <img src="{{url_for('static', filename=site.logo)}}" alt="" width="64" height="64">
@@ -44,11 +46,12 @@
       <button type="button" data-profile-reset hidden>Reset profile image</button>
       <input type="file" data-profile-file accept="image/jpeg,image/png,image/webp" hidden>
       <p class="profile-status" data-profile-status role="status"></p>
-      <button class="landing-motion" type="button" hidden>{{'Pause animation' if site.autoplay else 'Play animation'}}</button>
+      <button class="landing-motion" type="button" aria-pressed="false" hidden>{{'Pause animation' if site.autoplay else 'Play animation'}}</button>
     </nav>
   </details>
+  </header>
 
-  <main class="landing-stage" aria-labelledby="project-name">
+  <main class="landing-stage" id="main-content" tabindex="-1" aria-labelledby="project-name">
     <div class="landing-heading">
       <h1 class="landing-name" id="project-name">{{site.name}}</h1>
       {% for message in get_flashed_messages(category_filter=['signed-out']) %}
@@ -81,7 +84,7 @@
     <dialog class="landing-login" aria-labelledby="login-title" {% if show_login %}open{% endif %}>
       <section class="login-card">
         <div class="login-heading">
-          <h1 id="login-title">{{'Create your account' if show_register else 'Sign in to ' ~ site.name}}</h1>
+          <h2 id="login-title">{{'Create your account' if show_register else 'Sign in to ' ~ site.name}}</h2>
           <a class="login-close" href="{{url_for('home')}}" aria-label="{{'Close account creation' if show_register else 'Close sign-in'}}">×</a>
         </div>
         {% if show_register %}<p>Use your account to keep access to your trips on any device.</p>{% endif %}
@@ -89,16 +92,17 @@
           <input type="hidden" name="csrf" value="{{session.csrf}}">
           <input type="hidden" name="section" value="{{login_section|default('')}}">
           <input type="hidden" name="next" value="{{next_path|default('')}}">
-          {% if login_error %}<p class="login-error" role="alert">{{login_error}}</p>{% endif %}
+          {% if login_error %}<p class="login-error" id="login-error" role="alert">{{login_error}}</p>{% endif %}
           {% if show_register %}
-            <label>Display name<input name="display" required maxlength="60" autocomplete="nickname" value="{{auth_values.display|default('')}}" autofocus></label>
+            <label for="login-display">Display name<input id="login-display" name="display" required maxlength="60" autocomplete="nickname" value="{{auth_values.display|default('')}}"{% if login_error %} aria-describedby="login-error"{% endif %} autofocus></label>
           {% endif %}
-          <label>Username<input name="username" required maxlength="{{32 if show_register else 80}}" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{auth_values.username|default('')}}" {% if not show_register %}autofocus{% endif %}></label>
+          <label for="login-username">Username<input id="login-username" name="username" required maxlength="{{32 if show_register else 80}}" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{auth_values.username|default('')}}"{% if login_error %} aria-describedby="login-error"{% endif %} {% if not show_register %}autofocus{% endif %}></label>
           {% if show_register %}
-            <label>Password<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"><small>Use at least 12 characters.</small></label>
-            <label>Confirm password<input name="confirm" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+            <label for="login-password">Password<input id="login-password" name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="password-help{% if login_error %} login-error{% endif %}"></label>
+            <small id="password-help">Use at least 12 characters.</small>
+            <label for="login-confirm">Confirm password<input id="login-confirm" name="confirm" type="password" required minlength="12" maxlength="128" autocomplete="new-password"{% if login_error %} aria-describedby="login-error"{% endif %}></label>
           {% else %}
-            <label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+            <label for="login-password">Password<input id="login-password" name="password" type="password" required maxlength="128" autocomplete="current-password"{% if login_error %} aria-describedby="login-error"{% endif %}></label>
           {% endif %}
           <button class="login-submit" type="submit">{{'Create account' if show_register else 'Sign in'}}</button>
         </form>
@@ -107,7 +111,7 @@
         {% else %}
           <p>New to {{site.name}}? <a href="{{url_for('auth.register', next=next_path|default(''), section=login_section|default(''))}}">Create account</a>.</p>
           <p>Use a demo profile to explore the shared Rajasthan trip and IIT Patna itineraries with sample data.</p>
-          <div class="login-profiles" aria-label="Demo credentials">
+          <div class="login-profiles" role="group" aria-label="Demo credentials">
           {% for username, password, name in profiles %}
             <div class="login-profile">
               <strong>{{name}} · {{'Admin' if loop.first else 'Member'}}</strong>

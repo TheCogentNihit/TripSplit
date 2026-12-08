@@ -1,12 +1,15 @@
+"""TripSplit Flask application, security headers, and trip workspace routes."""
+
 import csv
-import hmac
 import io
 import json
 import os
 import re
 import secrets
 import time
+import warnings
 from base64 import b64encode
+from collections import Counter
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -30,11 +33,12 @@ from .discovery import SEARCH_CATEGORIES, discover_places, maps_link, normalize,
 from .map_recommendations import route_recommendations, search_recommendations
 from .place_photos import DEMO_COVERS, stop_photo
 from .security import (
-    CONTENT_SECURITY_POLICY, RATE_SCHEMA, PrivateRequestHandler, limit_public_action,
-    reserve_discovery, signing_key,
+    CONTENT_SECURITY_POLICY, RATE_SCHEMA, PrivateRequestHandler, guest_pin_secret, limit_public_action,
+    reserve_discovery, signing_key, spreadsheet_cell,
 )
 from .site_config import SITE
 from .travel_data import DISCOVER_PRESETS, EXPENSE_PRESETS, TRIP_PRESETS
+from .trip_updates import apply_update, prepare_guest_pin_hash
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / '.env')
@@ -63,6 +67,11 @@ if hosted:
         raise ValueError('The hosted DATABASE_URL is invalid.') from None
     if sslmode not in {'require', 'verify-ca', 'verify-full'}:
         raise ValueError('The hosted DATABASE_URL must require TLS.')
+    if sslmode == 'require':
+        warnings.warn(
+            'Hosted DATABASE_URL uses sslmode=require without CA verification; prefer verify-full when supported.',
+            stacklevel=1,
+        )
 if database_url and not os.environ.get('TRIPSPLIT_SECRET_KEY'):
     raise ValueError('A shared database requires TRIPSPLIT_SECRET_KEY.')
 if not database_url:
@@ -76,6 +85,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Lax',
     SESSION_COOKIE_SECURE=hosted or os.environ.get('TRIPSPLIT_COOKIE_SECURE') == '1',
+    # __Host- binds the hosted cookie to the exact origin over HTTPS without a Domain attribute.
     SESSION_COOKIE_NAME='__Host-tripsplit' if hosted else 'session',
     SESSION_COOKIE_PATH='/',
     MAX_CONTENT_LENGTH=128*1024,
@@ -88,15 +98,15 @@ app.config.update(
 proxy_hops = int(os.environ.get('TRIPSPLIT_TRUSTED_PROXY_HOPS', '1' if is_vercel else '0'))
 if proxy_hops > 0:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxy_hops, x_proto=proxy_hops)
-INVITE_LIFETIME = 7 * 24 * 60 * 60
-
 TABS = ('Overview','Route','Expenses','Map','Discover','Memories','Members','Settlement','Activity')
 
 def db():
+    """Open a connection to the configured SQLite or PostgreSQL database."""
     return database.connect(state, database_url)
 
 
 def init_db():
+    """Initialize the shared schema and backfill data from earlier deployments."""
     schema = """
         CREATE TABLE IF NOT EXISTS trips (id TEXT PRIMARY KEY, invite TEXT UNIQUE, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS access ("user" TEXT, trip TEXT, member TEXT, PRIMARY KEY("user",trip));
@@ -111,7 +121,7 @@ def init_db():
             'SELECT 1 FROM app_migrations WHERE name=?', ('expiring-invites',)
         ).fetchone()
         if not migrated:
-            expires = int(time.time()) + INVITE_LIFETIME
+            expires = int(time.time()) + d.INVITE_LIFETIME
             order = 'id' if database_url else 'rowid'
             for index, (trip_id, data) in enumerate(
                 con.execute(f'SELECT id,data FROM trips ORDER BY {order}'), start=1,
@@ -130,13 +140,16 @@ register_accounts(app, db, TABS)
 
 @app.before_request
 def identity():
+    """Resolve the requester and validate the CSRF token before any write route."""
     if request.endpoint in {'static', 'service_worker'}:
         return
     token = session.get('account_token')
     g.account = signed_in_account(db, token) if token else None
     if token and g.account is None:
+        # An expired or revoked token must stop carrying account state immediately.
         session.pop('account_token', None)
         session.pop('csrf', None)
+    # Keep anonymous session['user'] isolated from g.account so guest and account trips never merge.
     g.user = g.account.id if g.account else session.setdefault('user', d.uid())
     session.setdefault('csrf',secrets.token_urlsafe(24))
     session.permanent = True
@@ -147,51 +160,59 @@ def identity():
 
 @app.after_request
 def headers(response):
+    """Attach baseline security, framing, referrer, and cache-control headers."""
     response.headers['X-Content-Type-Options']='nosniff'
     private_referrer = request.endpoint in {'join', 'join_by_code', 'invite_qr'} or request.blueprint == 'auth'
+    # Strip Referer on invite and auth paths so secret invite codes never leak to third parties.
     response.headers['Referrer-Policy'] = 'no-referrer' if private_referrer else 'strict-origin-when-cross-origin'
     response.headers['X-Frame-Options'] = 'DENY'
     response.headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY
     response.headers['Permissions-Policy'] = 'geolocation=(self), camera=(), microphone=()'
+    if hosted:
+        response.headers['Strict-Transport-Security'] = 'max-age=31536000'
     if request.endpoint != 'static':
+        # Prevent browsers and shared proxies from caching private ledgers, invites, and CSRF tokens.
         response.headers['Cache-Control']='no-store'
     return response
 
 def load(con, tid):
+    """Read a trip only through the requester's access record."""
     row = con.execute('SELECT data,member FROM trips JOIN access ON trip=id WHERE id=? AND "user"=?',(tid,g.user)).fetchone()
     if not row:
         abort(404)
     return json.loads(row[0]), row[1]
 
 def save(con,t):
+    """Refresh automatic splits, bump the trip version, and persist the trip record."""
+    # Recompute attendance and advance the version within the caller's transaction.
     d.refresh_automatic_expenses(t)
     t['version']+=1
     con.execute('UPDATE trips SET invite=?,data=? WHERE id=?',(t['invite'],json.dumps(t),t['id']))
 
-def replace_trip_invite(trip):
-    trip['invite'] = d.invite_code()
-    trip['invite_expires'] = int(time.time()) + INVITE_LIFETIME
-
-
 def can_share_invite(trip, actor, now):
+    """Return whether the acting member can currently view and share the trip invite."""
     member = next(m for m in trip['members'] if m['id'] == actor)
     return not trip['closed'] and d.eligible(member, now)
 
 
 def invite_link(trip):
+    """Build the external join URL for a trip's current invite code."""
     return url_for('join', code=trip['invite'], _external=True, _scheme='https' if hosted else None)
 
 
 def invite_svg(link):
+    """Render an invite URL as a self-contained SVG QR code string."""
     return make_qr(link, image_factory=SvgPathFillImage).to_string()
 
 
 def tab(tid,name='Overview'):
+    """Redirect to a specific tab within a trip workspace."""
     return redirect(url_for('workspace',tid=tid,tab=name))
 
 @app.get('/')
 @app.get('/home')
 def home():
+    """Render the TripSplit landing page and signed-in account shortcut."""
     featured_trip = None
     if g.account:
         with closing(db()) as con:
@@ -200,11 +221,13 @@ def home():
 
 @app.get('/sw.js')
 def service_worker():
+    """Serve the root-scoped service worker without aggressive caching."""
     return send_from_directory(ROOT / 'public', 'sw.js', max_age=0)
 
 
 @app.get('/trips')
 def library():
+    """Render the user's personal trips, demo copies, and shared demo itineraries."""
     with closing(db()) as con:
         trips = [
             (json.loads(data), demo_key) for data, demo_key in con.execute(
@@ -228,6 +251,7 @@ def library():
 
 @app.post('/create')
 def create():
+    """Create a new personal trip or a disposable copy of the demo trip."""
     limit_public_action(db, app.secret_key, request.remote_addr, 'create', 40, 500)
     f=request.form
     if f.get('demo'):
@@ -243,7 +267,7 @@ def create():
             flash(str(err))
             return redirect(url_for('library', _anchor='create'))
     t['created_at'] = time.time_ns()
-    t['invite_expires'] = int(time.time()) + INVITE_LIFETIME
+    t['invite_expires'] = int(time.time()) + d.INVITE_LIFETIME
     d.record_activity(t, t['admin'], 'Created this trip')
     with closing(db()) as con, con:
         con.execute('INSERT INTO trips VALUES(?,?,?)',(t['id'],t['invite'],json.dumps(t)))
@@ -253,6 +277,7 @@ def create():
 
 @app.route('/join', methods=['GET','POST'])
 def join_by_code():
+    """Prompt for an invite code and redirect valid codes to the join page."""
     if request.method == 'POST':
         code = re.sub(r'[\s-]+', '', request.form.get('code', '')).lower()
         if re.fullmatch(d.INVITE_PATTERN, code):
@@ -261,22 +286,69 @@ def join_by_code():
     return render_template('join_code.html')
 
 
+def _prepare_guest_join(code, seat_action):
+    """Validate and scrypt-hash/verify guest seat credentials outside the write lock."""
+    with closing(db()) as con:
+        row = con.execute('SELECT data FROM trips WHERE invite=?', (code,)).fetchone()
+        if not row:
+            abort(404)
+        trip = json.loads(row[0])
+        existing = con.execute('SELECT member FROM access WHERE "user"=? AND trip=?', (g.user, trip['id'])).fetchone()
+
+    member = next(m for m in trip['members'] if m['id'] == existing[0]) if existing else None
+    now = d.now()
+    if member and (trip['closed'] or trip.get('demo') or d.eligible(member, now)):
+        return None, tab(trip['id'])
+    if int(time.time()) >= trip['invite_expires']:
+        return None, (render_template('invite_expired.html'), 410)
+    guest_seats = bool(trip.get('guest_seats') or trip.get('demo'))
+    if trip['closed'] or member or not guest_seats:
+        return None, None
+
+    try:
+        who = d.member(request.form.get('display') or '', joined=now)
+        pin = guest_pin_secret(app.secret_key, trip['id'], request.form.get('pin', ''))
+        matching = [m for m in trip['members'] if m['name'].casefold() == who['name'].casefold()]
+        if seat_action == 'return':
+            seat = next((m for m in matching if m.get('guest_pin')), None)
+            if not seat or not check_password_hash(seat['guest_pin'], pin):
+                raise ValueError('The guest name or PIN is incorrect.')
+            return (trip['id'], pin, (seat['id'], seat['guest_pin']), None), None
+        if matching:
+            raise ValueError('That name already has a seat. Use its PIN or enter a different name.')
+        return (trip['id'], pin, None, generate_password_hash(pin)), None
+    except ValueError as err:
+        flash(str(err))
+        return None, redirect(url_for('join', code=code))
+
+
 @app.route('/join/<code>',methods=['GET','POST'])
 def join(code):
+    """Show an invite landing page or enroll an account/guest seat into the trip."""
     if not re.fullmatch(d.INVITE_PATTERN, code):
         abort(404)
     seat_action = request.form.get('seat') if not g.account else None
     if seat_action not in {'new', 'return'}:
         seat_action = None
+
+    # -- 1. Rate-limit public join attempts and run guest-PIN scrypt outside the write lock --
+    prepared = None
     if request.method == 'POST':
         limit_public_action(db, app.secret_key, request.remote_addr, 'join', 100, 1000)
         if seat_action == 'return':
+            # Confirm the invite exists before charging guest-pin so random probes cannot pollute quota buckets.
             with closing(db()) as con:
                 known_invite = con.execute('SELECT 1 FROM trips WHERE invite=?', (code,)).fetchone()
             if not known_invite:
                 abort(404)
             seat = request.form.get('display', '').strip().casefold()[:60]
             limit_public_action(db, app.secret_key, f'{code}:{seat}', 'guest-pin', 8, 600)
+        if seat_action in {'new', 'return'}:
+            prepared, early_response = _prepare_guest_join(code, seat_action)
+            if early_response is not None:
+                return early_response
+
+    # -- 2. Re-read under write lock on POST to guard against TOCTOU races and commit membership --
     with closing(db()) as con, con:
         if request.method=='POST':
             database.begin_write(con)
@@ -297,6 +369,7 @@ def join(code):
             if needs_account:
                 return redirect(url_for('auth.login', next=url_for('join', code=code)))
             if member:
+                # A returning account keeps its ledger identity and earlier balances.
                 d.rejoin(member, now)
                 actor = member['id']
                 event = 'Rejoined the trip'
@@ -304,14 +377,16 @@ def join(code):
                 try:
                     who = d.member(request.form.get('display') or (g.account.name if g.account else ''), joined=now)
                     if guest_seats and seat_action:
-                        pin = request.form.get('pin', '')
-                        if not re.fullmatch(r'[0-9]{6}', pin):
-                            raise ValueError('Enter a six-digit guest PIN.')
-                        pin = pin_secret(t['id'], pin)
+                        snap_tid, snap_pin, verified_seat, precomputed_hash = prepared or (None, None, None, None)
+                        pin = snap_pin if snap_tid == t['id'] and snap_pin is not None else guest_pin_secret(
+                            app.secret_key, t['id'], request.form.get('pin', '')
+                        )
                         matching = [m for m in t['members'] if m['name'].casefold() == who['name'].casefold()]
                         if seat_action == 'return':
                             seat = next((m for m in matching if m.get('guest_pin')), None)
-                            if not seat or not check_password_hash(seat['guest_pin'], pin):
+                            # Only re-run scrypt if the seat or its PIN hash changed since the read-only snapshot.
+                            hash_unchanged = snap_tid == t['id'] and seat is not None and (seat['id'], seat['guest_pin']) == verified_seat
+                            if not seat or (not hash_unchanged and not check_password_hash(seat['guest_pin'], pin)):
                                 raise ValueError('The guest name or PIN is incorrect.')
                             who = seat
                             if not d.eligible(who, now):
@@ -319,7 +394,11 @@ def join(code):
                         elif matching:
                             raise ValueError('That name already has a seat. Use its PIN or enter a different name.')
                         else:
-                            who['guest_pin'] = generate_password_hash(pin)
+                            who['guest_pin'] = (
+                                precomputed_hash
+                                if snap_tid == t['id'] and precomputed_hash is not None
+                                else generate_password_hash(pin)
+                            )
                 except ValueError as err:
                     flash(str(err))
                     return redirect(url_for('join', code=code))
@@ -334,12 +413,9 @@ def join(code):
     return render_template('join.html', trip=t, invite_code=code, needs_account=needs_account,
                            rejoining=member is not None, guest_seats=guest_seats and not g.account)
 
-def pin_secret(trip_id, pin):
-    return hmac.digest(app.secret_key, f'{trip_id}:{pin}'.encode(), 'sha256').hex()
-
-
 @app.get('/trip/<tid>/invite.svg')
 def invite_qr(tid):
+    """Return the trip's active invite QR code as an SVG image."""
     with closing(db()) as con:
         trip, actor = load(con, tid)
     if not can_share_invite(trip, actor, d.now()) or int(time.time()) >= trip['invite_expires']:
@@ -349,6 +425,7 @@ def invite_qr(tid):
 
 @app.post('/trip/<tid>/switch-guest')
 def switch_guest(tid):
+    """Clear the current guest browser session so another guest seat can be opened."""
     if g.account:
         abort(403)
     with closing(db()) as con, con:
@@ -357,6 +434,7 @@ def switch_guest(tid):
         member = next(m for m in trip['members'] if m['id'] == actor)
         if not member.get('guest_pin') or not (trip.get('demo') or trip.get('guest_seats')):
             abort(403)
+        # Drop access rows and wipe the session so no stale seat grant or CSRF token survives switching.
         con.execute('DELETE FROM access WHERE "user"=?', (g.user,))
     session.clear()
     if not trip['closed'] and int(time.time()) < trip['invite_expires']:
@@ -366,6 +444,7 @@ def switch_guest(tid):
 
 @app.get('/trip/<tid>/version')
 def trip_version(tid):
+    """Return the trip's current version number for stale-tab polling."""
     with closing(db()) as con:
         trip, _ = load(con, tid)
     return {'version': trip['version']}
@@ -373,6 +452,7 @@ def trip_version(tid):
 
 @app.get('/trip/<tid>/expenses.csv')
 def expense_export(tid):
+    """Export all trip expense shares as a formula-safe CSV download."""
     with closing(db()) as con:
         trip, _ = load(con, tid)
     people = {m['id']: m['name'] for m in trip['members']}
@@ -387,257 +467,183 @@ def expense_export(tid):
                       trip['zone'], stops.get(expense['stop'], ''), trip['currency'], expense['amount'],
                       people[expense['payer']], people[member_id], share, bool(expense.get('fixed')),
                       bool(expense.get('override')), expense.get('audience', 'selected'), expense.get('notes', ''))
-            writer.writerow(
-                "'" + v if isinstance(v, str) and (v.startswith(('\t', '\r')) or v.lstrip(' \t\r').startswith(('=', '+', '-', '@'))) else v
-                for v in values
-            )
+            writer.writerow(spreadsheet_cell(value) for value in values)
     return Response(output.getvalue(), mimetype='text/csv',
                     headers={'Content-Disposition': 'attachment; filename="tripsplit-expenses.csv"'})
 
 def local_time(when,zone):
+    """Format an ISO-8601 UTC timestamp in the trip's local time zone."""
     return datetime.fromisoformat(when).astimezone(ZoneInfo(zone)).strftime('%Y-%m-%d %H:%M:%S')
 
 def upi_payment(payee, minor_units):
+    """Build a UPI deep link for settling an INR balance in minor units."""
     return 'upi://pay?' + urlencode({
         'pa': payee['upi'], 'pn': payee['name'], 'am': f'{minor_units // 100}.{minor_units % 100:02}',
         'cu': 'INR', 'tn': 'TripSplit settlement',
     }, quote_via=quote)
 
+
+def workspace_map(trip, stops, spending):
+    """Build map markers with active route order and archived spending history."""
+    stop_order = {stop['id']: index for index, stop in enumerate(trip['stops'], start=1)}
+    memory_counts = Counter(memory['stop'] for memory in trip['memories'])
+    photos = {stop_id: stop_photo(stop['name']) for stop_id, stop in stops.items()}
+    points = [
+        dict(
+            id=stop_id,
+            name=stop['name'],
+            coords=stop['coords'],
+            active=stop_id in stop_order,
+            index=stop_order.get(stop_id, 0),
+            total=d.format_money(spending[stop_id], trip['currency']),
+            memories=memory_counts[stop_id],
+            photo=photos[stop_id],
+        )
+        for stop_id, stop in stops.items()
+    ]
+    return dict(map_points=points, map_stop_photos=photos, map_recommendations=route_recommendations(trip['stops']))
+
+
 @app.route('/trip/<tid>')
 def workspace(tid, *, section=None, stop_id=None, discover_values=None):
+    """Render a trip workspace tab with ledger totals, invites, and map/discovery state."""
+    # -- 1. Load trip access and resolve active tab/query context --
     with closing(db()) as con:
-        t,actor=load(con,tid)
+        trip, actor = load(con, tid)
     section = section or request.args.get('tab', 'Overview')
-    default_stop = t.get('discover_stop', '') if section == 'Discover' else ''
+    if section not in TABS:
+        abort(404)
+    default_stop = trip.get('discover_stop', '') if section == 'Discover' else ''
     active_stop = request.args.get('stop', default_stop) if stop_id is None else stop_id
     edit_expense_id = request.args.get('edit') if section == 'Expenses' else None
     discover_values = discover_values or {'kind': 'Sights', 'destination': '', 'preferences': ''}
-    if section not in TABS:
-        abort(404)
     now = d.now()
-    if section == 'Members' and int(time.time()) >= t['invite_expires'] and can_share_invite(t, actor, now):
+
+    # -- 2. Renew expired invites lazily when an eligible member opens the Members tab --
+    if section == 'Members' and int(time.time()) >= trip['invite_expires'] and can_share_invite(trip, actor, now):
         with closing(db()) as con, con:
             database.begin_write(con)
-            t, actor = load(con, tid)
+            # Recheck under the write lock so concurrent requests reuse the same new invite.
+            trip, actor = load(con, tid)
             now = d.now()
-            if int(time.time()) >= t['invite_expires'] and can_share_invite(t, actor, now):
-                replace_trip_invite(t)
-                d.record_activity(t, actor, 'Renewed the expired invite')
-                save(con, t)
-    writable = can_share_invite(t, actor, now)
-    share_url = invite_link(t) if section == 'Members' and writable else None
+            timestamp = int(time.time())
+            if timestamp >= trip['invite_expires'] and can_share_invite(trip, actor, now):
+                d.renew_invite(trip, timestamp)
+                d.record_activity(trip, actor, 'Renewed the expired invite')
+                save(con, trip)
+
+    # -- 3. Compute ledger report, settlements, and tab-specific context --
+    writable = can_share_invite(trip, actor, now)
+    share_url = invite_link(trip) if section == 'Members' and writable else None
     qr_src = 'data:image/svg+xml;base64,' + b64encode(invite_svg(share_url)).decode('ascii') if share_url else None
-    stats=d.report(t)
+    stats = d.report(trip)
+    currency, zone = trip['currency'], trip['zone']
     payments, optimal_settlement = d.settlement(stats['net']) if section == 'Settlement' else ([], True)
-    people={m['id']:m for m in t['members']}
-    first_day, last_day = date.fromisoformat(t['start']), date.fromisoformat(t['end'])
-    today = datetime.fromisoformat(now).astimezone(ZoneInfo(t['zone'])).date()
+    people = {member['id']: member for member in trip['members']}
+    first_day, last_day = date.fromisoformat(trip['start']), date.fromisoformat(trip['end'])
+    today = datetime.fromisoformat(now).astimezone(ZoneInfo(zone)).date()
     trip_days = (last_day - first_day).days + 1
     elapsed_trip_days = min(trip_days, max(0, (today - first_day).days + 1))
     successors = [
-        member for member in t['members'] if member['id'] != actor and d.eligible(member, now)
-    ] if section == 'Members' and actor == t['admin'] else []
-    invite_expires = datetime.fromtimestamp(t['invite_expires'], tz=timezone.utc).isoformat()
-    stops={s['id']:s for s in t['archived']+t['stops']}
-    map_stop_photos = {sid: stop_photo(s['name']) for sid, s in stops.items()} if section == 'Map' else {}
+        member for member in trip['members'] if member['id'] != actor and d.eligible(member, now)
+    ] if section == 'Members' and actor == trip['admin'] else []
+    invite_expires = datetime.fromtimestamp(trip['invite_expires'], tz=timezone.utc).isoformat()
+    stops = {stop['id']: stop for stop in trip['archived'] + trip['stops']}
+    map_context = workspace_map(trip, stops, stats['places']) if section == 'Map' else {}
+    invite_code = trip['invite'].upper()
 
+    # -- 4. Template formatting helpers --
     def local(when):
-        return local_time(when, t['zone'])
+        return local_time(when, zone)
 
     def expense_periods(member):
         return [(local(joined).replace(' ', 'T'), local(left).replace(' ', 'T') if left else '')
                 for joined, left in d.membership_periods(member)]
 
-    return render_template('trip.html',t=t,actor=actor,people=people,stops=stops,stats=stats,section=section,tabs=TABS,
-        categories=d.CATEGORIES,modes=d.MODES, money=lambda v:d.format_money(v,t['currency']),
-        local=local,current=local(now).replace(' ','T'),
+    def duration(arrival, departure):
+        start = datetime.fromisoformat(d.instant(arrival, zone))
+        end = datetime.fromisoformat(d.instant(departure, zone))
+        return str(end - start)
+
+    return render_template(
+        'trip.html', t=trip, actor=actor, people=people, stops=stops, stats=stats, section=section, tabs=TABS,
+        categories=d.CATEGORIES, modes=d.MODES, money=lambda units: d.format_money(units, currency),
+        local=local, current=local(now).replace(' ', 'T'),
         writable=writable, payments=payments,
-        eligible_now={m['id'] for m in t['members'] if d.eligible(m, now)},
+        eligible_now={member['id'] for member in trip['members'] if d.eligible(member, now)},
         successors=successors, expense_periods=expense_periods,
-        optimal_settlement=optimal_settlement,
-        duration=lambda a,b:str(datetime.fromisoformat(d.instant(b,t['zone']))-datetime.fromisoformat(d.instant(a,t['zone']))),
-        map_points=[dict(id=s['id'],name=s['name'],coords=s['coords'],active=s in t['stops'],index=(t['stops'].index(s)+1 if s in t['stops'] else 0),
-            total=d.format_money(stats['places'][s['id']],t['currency']), memories=sum(m['stop']==s['id'] for m in t['memories']),
-            photo=map_stop_photos[s['id']]) for s in stops.values()] if section=='Map' else [],
-        map_stop_photos=map_stop_photos,
-        map_recommendations=route_recommendations(t['stops']) if section=='Map' else [],
-        precision=d.PRECISION[t['currency']], active_stop=active_stop,
+        optimal_settlement=optimal_settlement, duration=duration,
+        precision=d.PRECISION[currency], active_stop=active_stop,
         expense_presets=EXPENSE_PRESETS, discover_presets=DISCOVER_PRESETS,
         new_stop=request.args.get('new_stop','').strip()[:150],
         trip_days=trip_days, elapsed_trip_days=elapsed_trip_days,
         edit_expense_id=edit_expense_id,
-        invite_active=int(time.time()) < t['invite_expires'], invite_expires=invite_expires,
+        invite_active=int(time.time()) < trip['invite_expires'], invite_expires=invite_expires,
         share_url=share_url, qr_src=qr_src,
-        display_code='-'.join(t['invite'][i:i+4].upper() for i in range(0,len(t['invite']),4)),
-        payment_links={(a,b): upi_payment(people[b], n) for a,b,n in payments
-                       if t['currency'] == 'INR' and a == actor and people[b].get('upi')},
-        currency_text=lambda amount: d.money_input(amount, t['currency']),
+        display_code='-'.join(invite_code[index:index + 4] for index in range(0, len(invite_code), 4)),
+        payment_links={(payer, payee): upi_payment(people[payee], units) for payer, payee, units in payments
+                       if currency == 'INR' and payer == actor and people[payee].get('upi')},
+        currency_text=lambda amount: d.money_input(amount, currency),
         category_chart=[{'label': label, 'amount': amount} for label, amount in stats['categories'].items()],
-        discover_values=discover_values)
-
-def edit_route(t,f,action):
-    stops=t['stops']
-    old={(a['id'],b['id']):mode for a,b,mode in zip(stops,stops[1:],t['modes'])}
-    if action=='add-stop':
-        s=d.stop(f['name'])
-    else:
-        s=next((s for s in stops if s['id']==f['id']),None)
-        if s is None:
-            raise ValueError('Stop no longer exists.')
-    if action in ('add-stop','edit-stop'):
-        s['name']=d.required(f['name'],'a stop name')
-        s['notes']=f.get('notes','')[:2000]
-        s['arrival'], s['departure']=f.get('arrival',''),f.get('departure','')
-        for v in (s['arrival'],s['departure']):
-            if v:
-                d.instant(v,t['zone'])
-        if s['arrival'] and s['departure'] and s['arrival']>s['departure']:
-            raise ValueError('Departure must follow arrival.')
-        lat,lon=f.get('lat',''),f.get('lon','')
-        if lat or lon:
-            a,b=float(lat),float(lon)
-            if not(-90<=a<=90 and -180<=b<=180):
-                raise ValueError('Check latitude and longitude.')
-            s['coords']=[a,b]
-        else:
-            s['coords']=d.COORDS.get(s['name'].casefold())
-        if action=='edit-stop':
-            stops.remove(s)
-        stops.insert(max(0,min(len(stops),int(f['position'])-1)),s)
-    elif action=='remove-stop':
-        if len(stops)<=2:
-            raise ValueError('Keep at least an origin and destination.')
-        stops.remove(s)
-        t['archived'].append(s)
-    elif action=='mode':
-        index=stops.index(s)
-        if index>=len(t['modes']) or f['mode'] not in d.MODES:
-            raise ValueError('Choose a route leg and travel mode.')
-        t['modes'][index]=f['mode']
-        return
-    t['modes']=[old.get((a['id'],b['id']),d.MODES[0]) for a,b in zip(stops,stops[1:])]
+        discover_values=discover_values,
+        **map_context,
+    )
 
 @app.post('/trip/<tid>/update')
 def update(tid):
-    f=request.form
-    section=f.get('tab','Overview')
-    with closing(db()) as con, con:
-        database.begin_write(con)
-        t,actor=load(con,tid)
+    """Apply a version-checked workspace update, hashing any new guest PIN before locking."""
+    form = request.form
+    section = form.get('tab', 'Overview')
+    # Signed-in accounts authenticate via account credentials and never bind guest recovery PINs.
+    guest_pin_key = None if g.account else app.secret_key
+    precomputed_pin_hash = None
+    if form.get('action') == 'member-details' and guest_pin_key is not None and form.get('pin'):
+        with closing(db()) as connection:
+            trip, actor = load(connection, tid)
         now = d.now()
-        member = next(m for m in t['members'] if m['id'] == actor)
-        if t['closed'] or not d.eligible(member, now):
+        member = next(member for member in trip['members'] if member['id'] == actor)
+        if trip['closed'] or not d.eligible(member, now):
             abort(403)
-        if str(t['version'])!=f.get('version'):
+        if str(trip['version']) != form.get('version'):
             flash('Another change was saved. Review the updated trip and reapply your edit.')
-            return tab(tid,section)
-        action=f['action']
-        if action in ('close','leave','settings','rotate-invite') and actor!=t['admin']:
-            abort(403)
+            return tab(tid, section)
         try:
-            event = {
-                'add-stop':'Added a route stop', 'edit-stop':'Edited a route stop', 'remove-stop':'Removed a route stop',
-                'mode':'Changed a travel mode', 'close':'Closed the trip', 'leave-trip':'Left the trip',
-                'rotate-invite':'Replaced the invite', 'settings':'Updated trip settings',
-                'save-place':'Saved a suggested place', 'memory':'Pinned a memory',
-            }.get(action)
-            if action in ('add-stop','edit-stop','remove-stop','mode'):
-                edit_route(t,f,action)
-            elif action in ('expense', 'edit-expense', 'delete-expense'):
-                existing = None
-                if action != 'expense':
-                    existing = next((e for e in t['expenses'] if e['id'] == f.get('id')), None)
-                    if not existing:
-                        abort(404)
-                    if actor not in {t['admin'], existing.get('author', existing['payer'])}:
-                        abort(403)
-                if action == 'delete-expense':
-                    t['expenses'].remove(existing)
-                    event = 'Removed an expense'
-                else:
-                    expense = d.add_expense(t,actor,f,existing)
-                    event = ('Edited ' if existing else 'Logged ') + expense['title']
-            elif action=='save-place':
-                s=next((s for s in t['stops'] if s['id']==f['stop']),None)
-                if not s:
-                    raise ValueError('Choose an active stop.')
-                place=d.required(f['place'],'a place name')
-                if place not in s.setdefault('saved',[]):
-                    s['saved'].append(place)
-            elif action=='memory':
-                if f['stop'] not in {s['id'] for s in t['stops']}:
-                    raise ValueError('Choose an active stop.')
-                t['memories'].append(dict(stop=f['stop'],text=d.required(f['text'],'a memory',1200),when=d.now(),author=actor))
-            elif action=='rotate-invite':
-                replace_trip_invite(t)
-                flash('The new invite link, code, and QR are ready to share.')
-            elif action=='close':
-                t['closed']=now
-                flash('Trip closed. Your final settlement is ready.', 'settled')
-            elif action == 'leave-trip':
-                if t.get('demo'):
-                    abort(403)
-                if actor == t['admin']:
-                    active = {
-                        m['id'] for m in t['members'] if m['id'] != actor and d.eligible(m, now)
-                    }
-                    if active:
-                        successor = f.get('successor')
-                        if successor not in active:
-                            raise ValueError('Choose an active member as the new admin before leaving.')
-                        t['admin'] = successor
-                    else:
-                        t['closed'] = now
-                member['left'] = now
-                flash('You left the trip. Your previous expenses and settlement are still available.')
-            elif action=='leave':
-                m=next((m for m in t['members'] if m['id']==f['member']),None)
-                if not m or m['id']==actor:
-                    raise ValueError('Choose a non-admin member.')
-                when=d.instant(f['left'],t['zone']) if f.get('left') else now
-                if when<m['joined']:
-                    raise ValueError('Departure must follow joining.')
-                m['left']=when
-                event = f"Set departure for {m['name']}"
-            elif action=='member-details':
-                m = next((m for m in t['members'] if m['id'] == f.get('member')), None)
-                if not m or (actor != m['id'] and actor != t['admin']):
-                    abort(403)
-                name = d.required(f.get('display'), 'a member name', 60)
-                if any(other['id'] != m['id'] and other['name'].casefold() == name.casefold()
-                       and (m.get('guest_pin') or other.get('guest_pin')) for other in t['members']):
-                    raise ValueError('A guest seat already uses that name.')
-                upi = f.get('upi', '').strip()
-                if upi and not re.fullmatch(r'[a-zA-Z0-9._+-]{1,100}@[a-zA-Z0-9.-]{2,64}', upi):
-                    raise ValueError('Enter a UPI ID such as name@bank or leave it blank.')
-                m.update(name=name, upi=upi)
-                pin = f.get('pin', '')
-                if not g.account and actor == m['id'] and pin and (t.get('demo') or t.get('guest_seats')):
-                    if not re.fullmatch(r'[0-9]{6}', pin):
-                        raise ValueError('Enter a six-digit guest PIN.')
-                    if any(other['id'] != m['id'] and other['name'].casefold() == name.casefold() for other in t['members']):
-                        raise ValueError('Choose a unique guest name before setting a PIN.')
-                    m['guest_pin'] = generate_password_hash(pin_secret(t['id'], pin))
-                event = 'Updated member details'
-            elif action=='settings':
-                t['name']=d.required(f['name'],'a trip name')
-                if date.fromisoformat(f['start'])>date.fromisoformat(f['end']):
-                    raise ValueError('Check the trip dates.')
-                t.update(start=f['start'],end=f['end'])
-                if 'guest_seats' in f:
-                    t['guest_seats'] = f.get('guest_seats') == '1'
-            else:
-                abort(400)
-        except (ValueError,OverflowError) as err:
-            flash(str(err))
-            return tab(tid,section)
-        if event:
-            d.record_activity(t, actor, event)
-        save(con,t)
-    return tab(tid,section)
+            precomputed_pin_hash = prepare_guest_pin_hash(trip, actor, form, guest_pin_key)
+        except ValueError as error:
+            flash(str(error))
+            return tab(tid, section)
+
+    with closing(db()) as connection, connection:
+        # Authorize, check the version, and save under the same write lock.
+        database.begin_write(connection)
+        trip, actor = load(connection, tid)
+        now = d.now()
+        member = next(member for member in trip['members'] if member['id'] == actor)
+        if trip['closed'] or not d.eligible(member, now):
+            abort(403)
+        if str(trip['version']) != form.get('version'):
+            flash('Another change was saved. Review the updated trip and reapply your edit.')
+            return tab(tid, section)
+        try:
+            result = apply_update(
+                trip, member, form, now,
+                guest_pin_key=guest_pin_key,
+                guest_pin_hash=precomputed_pin_hash,
+            )
+        except (ValueError, OverflowError) as error:
+            flash(str(error))
+            return tab(tid, section)
+
+        d.record_activity(trip, actor, result.activity)
+        save(connection, trip)
+    if result.notice:
+        flash(result.notice, result.category)
+    return tab(tid, section)
+
 
 @app.post('/trip/<tid>/discover')
 def discover(tid):
+    """Run quota-bounded place discovery around a stop and render curated or live ideas."""
     with closing(db()) as con:
         t, actor = load(con, tid)
     stop = next((s for s in t['stops'] if s['id'] == request.form.get('stop')), None)
@@ -648,6 +654,7 @@ def discover(tid):
     preferences = request.form.get('preferences', '').strip()[:300]
     destination = request.form.get('destination', '').strip()[:120]
     if request.form.get('edit'):
+        # Reopen the search form with its input intact without charging a live request.
         return workspace(
             tid, section='Discover', stop_id=stop['id'],
             discover_values=dict(destination=destination, preferences=preferences, kind=selected_kind),

@@ -3,7 +3,7 @@
 {% block page_class %}trip-page theme-discover{% endblock %}
 {% block head %}<script defer src="{{url_for('static', filename='map-recommendations.js')}}"></script>{% endblock %}
 {% block body %}
-<main class="shell discovery-results">
+<main class="shell discovery-results" id="main-content" tabindex="-1">
   <script type="application/json" id="discovery-map-results" data-scope="{{t.id}}:{{actor}}">{{map_recommendations|tojson}}</script>
   <form class="discovery-edit" method="post" action="{{url_for('discover', tid=t.id)}}">
     <input type="hidden" name="csrf" value="{{session.csrf}}">

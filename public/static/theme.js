@@ -1,5 +1,13 @@
+/**
+ * Early theme initialization (runs before first paint) and theme toggle wiring.
+ */
+
 const themeMeta = document.querySelector('meta[name="theme-color"]');
 
+/**
+ * Apply the selected display theme and update the browser theme-color meta tag.
+ * @param {'light' | 'dark'} theme
+ */
 function applyTheme(theme) {
   document.documentElement.dataset.displayTheme = theme;
   themeMeta?.setAttribute('content', theme === 'dark' ? '#171920' : '#faf9f5');
@@ -22,6 +30,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const theme = document.documentElement.dataset.displayTheme === 'dark' ? 'light' : 'dark';
       applyTheme(theme);
       updateLabel();
+      const status = document.querySelector('[data-live-status]') || document.querySelector('[data-profile-status]');
+      if (status) {
+        status.textContent = theme === 'dark' ? 'Dark theme enabled' : 'Light theme enabled';
+      }
       try {
         localStorage.setItem('tripsplit.theme', theme);
       } catch {

@@ -62,12 +62,12 @@ This document lists all actionable security fixes, deployment verification items
 ## Priority 2 — Deployment Verification (`needs_validation`)
 
 ### 4. Verify & Upgrade Hosted `DATABASE_URL` TLS Verification
-- **Lead**: `web/app.py:hosted-database-url-sslmode-require-no-cert-verify` (`web/app.py:58`, `web/database.py:27`, `README.md:107`)
-- **Context**: Hosted startup checks allow `sslmode=require`, and `README.md:107` instructs operators to append `?sslmode=require`. In `psycopg 3.3.9` / `libpq`, `sslmode=require` encrypts traffic without verifying the server CA certificate or hostname unless `verify-ca`/`verify-full` with a root CA is used.
+- **Lead**: `web/app.py:hosted-database-url-sslmode-require-no-cert-verify` (`web/app.py:65-74`, `web/database.py:30-35`, `README.md:137`, `README.md:152`)
+- **Context**: Hosted startup checks allow `sslmode=require`, and `README.md:137` instructs operators to append `?sslmode=require`. In `psycopg 3.3.9` / `libpq`, `sslmode=require` encrypts traffic without verifying the server CA certificate or hostname unless `verify-ca`/`verify-full` with a root CA is used.
 - **Tasks**:
   1. Ask the project owner to inspect live Vercel Production & Preview `DATABASE_URL`, `PGSSLMODE`, and `PGSSLROOTCERT` settings (without sharing credentials) to see whether `?sslmode=require` is currently deployed.
   2. Verify against the managed Supabase PostgreSQL transaction pooler whether `sslmode=verify-full&sslrootcert=system` (or the Supabase root CA) connects cleanly.
-  3. Once confirmed working in hosted mode, update `web/app.py:58` to require `sslmode in {'verify-ca', 'verify-full'}` (or ensure `sslrootcert` is present) and update `README.md:107` / `.env.example`.
+  3. Once confirmed working in hosted mode, update `web/app.py:65-74` to require `sslmode in {'verify-ca', 'verify-full'}` (or ensure `sslrootcert` is present) and update `README.md:137`, `README.md:152`, and `.env.example`.
 
 ---
 
@@ -80,7 +80,7 @@ This document lists all actionable security fixes, deployment verification items
   - In hosted mode, reject loopback hosts with ports (e.g. `localhost:8000`) and unbracketed `::1`.
   - Note: `[::1]` remains in `loopback` config, though Werkzeug's `host_is_trusted` splits on `:` and does not match bracketed IPv6 literals.
 - [ ] **Consistent remote-DB TLS/cookie guardrails (`web/app.py:49-61,69-70`)**: Enforce TLS `sslmode` and `Secure` cookies whenever a non-local `DATABASE_URL` is configured, even if `TRIPSPLIT_HOSTED=1` is unset.
-- [ ] **HSTS & hosted proxy defaults (`web/app.py:79-81,139-149`)**: Consider emitting `Strict-Transport-Security` when `hosted` is `True`, and document `TRIPSPLIT_TRUSTED_PROXY_HOPS` for non-Vercel hosted deployments (defaults to `0`).
+- [x] **HSTS & hosted proxy defaults (`web/app.py:98,171-172`, `README.md:157`)**: Emits `Strict-Transport-Security: max-age=31536000` when `hosted` is `True`, and documents `TRIPSPLIT_TRUSTED_PROXY_HOPS` for non-Vercel hosted deployments (defaults to `1` on Vercel and `0` locally).
 - [x] **Vercel bundle exclusions & headers (`vercel.json`, `.vercelignore`)**:
   - Exclude `.playwright-cli/` in `.vercelignore` and `.playwright-cli/**` in `vercel.json` `excludeFiles`.
   - Add `"X-Content-Type-Options": "nosniff"` for `/sw.js` in `vercel.json` `headers` (for edge-served static delivery).
@@ -88,7 +88,7 @@ This document lists all actionable security fixes, deployment verification items
 - [x] **Log redaction (`web/security.py:109`)**: Normalize leading slashes before `path.startswith("/join/")` in `PrivateRequestHandler.log_request` (hosted Vercel log drains remain owner-checked).
 
 ### B. Rate Limits, Locking, & Resource Bounds (`web/app.py`, `web/domain.py`, `web/discovery.py`)
-- [ ] **Move `scrypt` outside global write lock (`web/app.py:244-284,562-568`)**: Compute `generate_password_hash` / `check_password_hash` for 6-digit guest PINs outside `database.begin_write(con)` (matching `web/accounts.py:254`) to avoid holding the global write lock during CPU-heavy KDF work.
+- [x] **Move `scrypt` outside global write lock (`web/app.py:308-322,598-612`, `web/trip_updates.py:180-190`)**: Compute `generate_password_hash` / `check_password_hash` for 6-digit guest PINs outside `database.begin_write(con)` (matching `web/accounts.py`) to avoid holding the global write lock during CPU-heavy KDF work.
 - [x] **Validate invite before charging global PIN quota (`web/app.py:241`)**: Check that `code` corresponds to an existing trip before charging the global `public:guest-pin:all` (600/hr) bucket so invalid invite strings cannot exhaust guest PIN recovery globally.
 - [ ] **Per-trip collection caps (`web/domain.py`, `web/app.py`)**: Add reasonable upper bounds (matching `record_activity`'s 200-entry cap) on `stops`, `archived`, `expenses`, `memories`, and `saved` places per trip so trip JSON blobs and Map page renders stay bounded.
 - [x] **Bounded upstream reads (`web/discovery.py`)**: Replace unbounded `json.load(response)` in `suggest()` and `discover_places()` with a size-capped `response.read(MAX_BYTES)` before `json.loads()`.
@@ -98,9 +98,9 @@ This document lists all actionable security fixes, deployment verification items
 - [ ] **Normalize route timestamps (`web/app.py`)**: Normalize `arrival`/`departure` strings through `domain.instant()` when storing in `edit_route()` so chronological comparisons never depend on raw mixed-offset formatting (requires coordinating with `datetime-local` template rendering).
 - [x] **Strict `googleMapsUri` character checks (`web/discovery.py`)**: Reject `googleMapsUri` values containing userinfo (`@`), backslashes, whitespace, or control characters in addition to `scheme == 'https'` and the Google Maps hostname allowlist.
 - [x] **Align session lifetime (`web/app.py`, `web/accounts.py`)**: Set `PERMANENT_SESSION_LIFETIME` in `app.config` to match `SESSION_LIFETIME` (`14 days`).
-- [ ] **Client-side storage cleanup (`public/static/map-recommendations.js`, `public/static/profile-image.js`)**:
-  - Clear `tripsplit.recommendations:*` from `sessionStorage` when submitting logout or switch-guest forms.
-  - Anchor the data-URL validation regex in `profile-image.js:15` (`/^data:image\/(webp|png);base64,[A-Za-z0-9+/=]+$/`).
+- [x] **Client-side storage cleanup (`public/static/site.js:25-37`, `public/static/profile-image.js:23`)**:
+  - Clear `tripsplit.recommendations:*` from `sessionStorage` when submitting `/auth/logout` or `/switch-guest` forms (`public/static/site.js:25-37`).
+  - Anchor the data-URL validation regex in `public/static/profile-image.js:23` (`/^data:image\/(webp|png);base64,[A-Za-z0-9+/=]+$/`).
 
 ---
 
@@ -108,6 +108,6 @@ This document lists all actionable security fixes, deployment verification items
 - [x] Implement Priority 1 fixes (Tasks 1–3) and add regression tests for each.
 - [ ] Complete Priority 2 owner verification for hosted `DATABASE_URL` TLS mode (Task 4).
 - [x] Implement selected Priority 3 backend/deployment hardening items without altering website UI or user behavior.
-- [x] Run `.venv/bin/python -m unittest discover -s tests -v` and confirm all 43 tests pass.
+- [x] Run `.venv/bin/python -m unittest discover -s tests -v` and confirm all 70 tests pass (alongside `node --check public/static/*.js public/sw.js`).
 - [x] Update [docs/PROJECT_STATUS.md](PROJECT_STATUS.md) with exact test/verification results (keeping local, simulated, and live checks clearly separated).
 - [ ] Optionally re-run the `security-audit` skill (`~/.agents/skills/security-audit`) against the updated commit to verify all confirmed findings are resolved.

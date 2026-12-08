@@ -30,6 +30,7 @@ ACTIVITIES = re.compile(r"\b(?:things to do|what to do|activities|trek|tour|hiki
 
 
 def normalize(value):
+    """Collapse internal whitespace, trim punctuation, and casefold for destination matching."""
     return " ".join(value.split()).strip(" ,?!.").casefold()
 
 
@@ -57,6 +58,7 @@ def typed_destination(text):
 
 
 def resolve_request(stop, explicit, preferences, selected_kind, quick=False):
+    """Prefer an explicit destination, then one named in the request, then the route stop."""
     city = explicit or typed_destination(preferences) or stop
     if quick:
         kind = selected_kind
@@ -72,10 +74,13 @@ def resolve_request(stop, explicit, preferences, selected_kind, quick=False):
 
 
 def maps_link(query):
+    """Build a Google Maps search URL for ``query``."""
     return "https://www.google.com/maps/search/?api=1&query=" + quote_plus(query)
 
 
 def _read_limited_json(response, max_bytes=256 * 1024):
+    """Bound the provider response before decoding data that the app does not control."""
+    # Read one byte past max_bytes so oversized upstream payloads fail without unbounded buffering.
     raw = response.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ValueError("Response exceeds size limit")
@@ -85,6 +90,9 @@ def _read_limited_json(response, max_bytes=256 * 1024):
 
 
 def _valid_google_maps_uri(url):
+    """Return True only for clean HTTPS Google Maps URLs without userinfo or control chars."""
+    # Reject backslashes and control/whitespace chars so URL parsers cannot disagree on host/path;
+    # enforce HTTPS, an exact host allowlist, and no userinfo (@) to block spoofed or unsafe links.
     if not isinstance(url, str) or not url or "\\" in url or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
         return False
     parsed = urlsplit(url)
@@ -101,11 +109,14 @@ def suggest(city, kind, preferences, key):
     """Rank sourced cards or generate clearly identified ideas for a different city."""
     options = SEARCH_CATEGORIES[kind]
     guide = GUIDE.get((normalize(city), kind), ())
+    # Pin destination and search to closed enums in responseJsonSchema so Gemini cannot drift
+    # to another city or invent unsupported search categories.
     properties = {
         "destination": {"type": "string", "enum": [city]},
         "search": {"type": "string", "enum": options},
     }
     if guide:
+        # Let Gemini rank known cards while keeping their descriptions in the curated guide.
         properties["place"] = {"type": "string", "enum": [item.name for item in guide]}
         guidance = "Select one supplied guide entry. Its description is shown separately on the site."
     else:
@@ -129,6 +140,8 @@ def suggest(city, kind, preferences, key):
             "If you are unsure of a venue, suggest a local experience without inventing a name. "
             "Do not give opening hours, prices, exact travel times, or current access claims."
         )
+    # Serialize preferences as structured JSON data rather than raw prompt text to reduce
+    # prompt-injection risk while keeping the resolved destination fixed.
     prompt = (
         "Recommend travel ideas only for the fixed destination in this request. "
         "The destination is already resolved. Use the preference text only for interests or constraints, "
@@ -161,6 +174,7 @@ def suggest(city, kind, preferences, key):
     try:
         with urlopen(req, timeout=12) as response:
             parts = _read_limited_json(response)["candidates"][0]["content"]["parts"]
+        # Skip Gemini thinking parts so internal reasoning text is not concatenated into the JSON payload.
         choice = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
         if choice.get("destination") != city or choice.get("search") not in options:
             return None
@@ -177,6 +191,7 @@ def suggest(city, kind, preferences, key):
 
 
 def validated_ideas(ideas):
+    """Sanitize, length-bound, and deduplicate model-generated idea dicts."""
     cards = []
     seen = set()
     for idea in ideas[:4]:
@@ -189,9 +204,11 @@ def validated_ideas(ideas):
 
 
 def discover_places(city, kind, query, choice=None, *, allow_live=True):
+    """Keep the bundled guide usable when live lookup is disabled or fails."""
     choice = choice or {}
     references = GUIDE.get((normalize(city), kind), ())
     featured = choice.get("place")
+    # Put the curated guide first (promoting Gemini's featured pick), then append any generated ideas.
     cards = [
         {
             **item._asdict(),
@@ -225,6 +242,7 @@ def discover_places(city, kind, query, choice=None, *, allow_live=True):
                 name = place.get("displayName", {}).get("text", "")
                 if not name or normalize(name) in known:
                     continue
+                # Only surface live Places results that pass Google Maps URI validation and do not duplicate guide/idea names.
                 if _valid_google_maps_uri(url):
                     cards.append({
                         "name": name,

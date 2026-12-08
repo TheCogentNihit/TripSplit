@@ -27,6 +27,18 @@ a { color: inherit; }
 button, input { font: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid #0a0a0a; outline-offset: 4px; }
+.skip-link {
+  position: fixed;
+  top: 1rem;
+  left: 1rem;
+  z-index: 1300;
+  padding: .6rem .9rem;
+  border-radius: 6px;
+  background: #0a0a0a;
+  color: #fff;
+}
+.skip-link:not(:focus) { clip-path: inset(50%); }
+.landing-header { display: contents; }
 
 .landing-stage {
   display: flex;
@@ -257,7 +269,7 @@ button { cursor: pointer; }
   background: white;
 }
 .login-heading { display: flex; justify-content: space-between; align-items: start; gap: 18px; }
-.login-heading h1 { margin: 0; font-size: clamp(29px, 6vw, 42px); font-weight: 500; letter-spacing: -.055em; }
+.login-heading h2 { margin: 0; font-size: clamp(29px, 6vw, 42px); font-weight: 500; letter-spacing: -.055em; }
 .login-close { font-size: 29px; line-height: 1; text-decoration: none; padding: 2px 5px; }
 .login-card p { color: #505050; line-height: 1.5; font-size: 14px; }
 .login-form { display: grid; gap: 14px; margin: 24px 0; }
@@ -332,9 +344,12 @@ button { cursor: pointer; }
 }
 
 [data-display-theme="dark"] { color-scheme: dark; background: #171920; color: #f4f2eb; }
+[data-display-theme="dark"] :focus-visible { outline-color: #f4f2eb; }
+[data-display-theme="dark"] .skip-link { background: #f4f2eb; color: #171920; }
 [data-display-theme="dark"] :is(.landing-menu nav, .login-card, .login-profile) { background: #22252f; color: #f4f2eb; }
 [data-display-theme="dark"] .landing-menu nav :is(a, button):hover { background: #333847; }
 [data-display-theme="dark"] .landing-menu nav :is(a, button) { color: inherit; }
+[data-display-theme="dark"] .profile-status { color: #c0bfc5; }
 [data-display-theme="dark"] .landing-name,
 [data-display-theme="dark"] .landing-caption { color: #f4f2eb; }
 [data-display-theme="dark"] .login-card p { color: #c0bfc5; }

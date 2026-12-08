@@ -16,6 +16,7 @@ PRECISION = {'INR': 2, 'USD': 2, 'EUR': 2, 'GBP': 2, 'JPY': 0, 'KWD': 3, 'AED': 
 SYMBOLS = dict(zip(PRECISION, ('₹', '$', '€', '£', '¥', 'KD ', 'AED ', 'S$')))
 INVITE_ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'
 INVITE_PATTERN = rf'(?:[{INVITE_ALPHABET}]{{12}}|[a-f0-9]{{24}})'
+INVITE_LIFETIME = 7 * 24 * 60 * 60
 COORDS = {'delhi': (28.6139,77.209), 'jaipur': (26.9124,75.7873), 'ajmer': (26.4499,74.6399), 'pushkar': (26.49,74.55), 'udaipur': (24.5854,73.7125),
           'siliguri': (26.72, 88.43), 'gangtok': (27.3183, 88.62), 'pelling': (27.3028, 88.2344),
           'ravangla': (27.3075, 88.363), 'nalanda': (25.136, 85.446), 'rajgir': (25.03, 85.42),
@@ -26,37 +27,53 @@ COORDS = {'delhi': (28.6139,77.209), 'jaipur': (26.9124,75.7873), 'ajmer': (26.4
 COORDS = {**json.loads(Path(__file__).with_name('cities.json').read_text()), **COORDS}
 
 def uid():
+    """Return a random 24-character hex identifier for trip records."""
     return token_hex(12)
 
 def invite_code():
+    """Generate a 12-character invite code using an unambiguous alphanumeric alphabet."""
     return ''.join(choice(INVITE_ALPHABET) for _ in range(12))
 
+
+def renew_invite(trip, timestamp):
+    """Rotate the trip's invite code and reset its expiration window from ``timestamp``."""
+    trip['invite'] = invite_code()
+    trip['invite_expires'] = timestamp + INVITE_LIFETIME
+
+
 def now():
+    """Return the current UTC instant as a second-precision ISO-8601 string."""
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 def instant(value, zone):
+    """Store timestamps in UTC and check that they can be displayed in the trip zone."""
     when = datetime.fromisoformat(value)
     tz = ZoneInfo(zone)
     if when.tzinfo is None:
         when = when.replace(tzinfo=tz)
     utc = when.astimezone(timezone.utc)
+    # Round-trip back through the trip timezone so out-of-range dates or invalid tz conversions fail fast.
     utc.astimezone(tz)
     return utc.isoformat(timespec='seconds')
 
 def required(value, label, limit=150):
+    """Strip whitespace and require a non-empty string within ``limit`` characters."""
     value = (value or '').strip()
     if not value or len(value) > limit:
         raise ValueError(f'Enter {label} (up to {limit} characters).')
     return value
 
 def stop(name, **values):
+    """Create a route stop record with coordinates resolved from known cities when available."""
     name = required(name, 'a stop name')
     return dict(id=uid(), name=name, coords=COORDS.get(name.casefold()), arrival='', departure='', notes='', **values)
 
 def member(name, joined=None):
+    """Create a traveler record starting at ``joined`` (defaulting to now)."""
     return dict(id=uid(), name=required(name,'a member name',60), joined=joined or now(), left='')
 
 def new_trip(name, owner, origin, destination, start, end, currency, zone):
+    """Validate trip metadata and build a new trip record with initial stops and owner."""
     if date.fromisoformat(start) > date.fromisoformat(end):
         raise ValueError('The end date must follow the start date.')
     if currency not in PRECISION:
@@ -68,6 +85,7 @@ def new_trip(name, owner, origin, destination, start, end, currency, zone):
                 modes=[MODES[0]], archived=[], expenses=[], memories=[])
 
 def trip_from_form(form, owner):
+    """Build a new trip from form inputs, filling blank fields from a selected preset."""
     preset_id = form.get('preset', '')
     preset = TRIP_PRESETS.get(preset_id)
     if preset_id and preset is None:
@@ -93,6 +111,8 @@ def trip_from_form(form, owner):
 
 
 def money(value, currency):
+    """Convert a decimal form value to bounded integer units in the trip currency."""
+    # Parse via Decimal and store integer minor units (e.g. paise/cents) to avoid binary float rounding drift.
     scale = PRECISION[currency]
     try:
         number = Decimal(value)
@@ -106,83 +126,115 @@ def money(value, currency):
         raise ValueError('Enter a valid amount.') from None
 
 def format_money(units, currency):
+    """Format integer minor units as a localized currency string with symbol and grouping."""
     digits = PRECISION[currency]
     return f'{SYMBOLS[currency]}{Decimal(units).scaleb(-digits):,.{digits}f}'
 
 def money_input(units, currency):
+    """Format integer minor units as a plain decimal string for HTML numeric inputs."""
     return str(Decimal(units).scaleb(-PRECISION[currency]))
 
 def membership_periods(member):
+    """Include closed participation windows when allocating earlier expenses."""
     return [*member.get('past_memberships', ()), (member['joined'], member['left'])]
 
 
 def eligible(member, when):
+    """Return whether ``member`` was active in the trip at UTC instant ``when``."""
+    # Joining counts immediately. A departure excludes expenses at that instant.
     return any(joined <= when and (not left or when < left) for joined, left in membership_periods(member))
 
 
 def rejoin(member, when):
+    """Archive the member's prior participation window and open a new active window at ``when``."""
     member.setdefault('past_memberships', []).append((member['joined'], member['left']))
     member.update(joined=when, left='')
 
 def equal_shares(amount, participants):
+    """Split integer minor units evenly across ``participants``, giving remainder units deterministically."""
+    # Stable ordering keeps the extra minor units consistent across requests.
     participants = sorted(participants)
     base, extra = divmod(amount, len(participants))
     return {member: base + (index < extra) for index, member in enumerate(participants)}
 
 
 def refresh_automatic_expenses(trip):
+    """Recalculate shares for ``audience='auto'`` expenses after roster membership changes."""
+    # Closing a trip freezes the ledger. Only automatic splits follow later roster changes
+    # so joining, leaving, or rejoining updates dynamic group splits without touching fixed/selected ones.
     if trip['closed']:
         return
     for expense in trip['expenses']:
         if expense.get('audience') == 'auto':
             eligible_members = [member['id'] for member in trip['members'] if eligible(member, expense['when'])]
+            # The payer covers the expense if no traveler had joined at that instant.
             expense['shares'] = equal_shares(expense['amount'], eligible_members or [expense['payer']])
 
 
+def _allocate_expense(amount, currency, split, participants, form):
+    """Compute per-participant integer minor-unit shares and optional weights for an expense."""
+    if split == 'Equal':
+        return equal_shares(amount, participants), None
+    if split == 'Exact':
+        shares = {person: money(form.get(f'exact_{person}'), currency) for person in participants}
+        if sum(shares.values()) != amount:
+            raise ValueError('Exact shares must add up to the expense total.')
+        return shares, None
+    if split != 'Shares':
+        raise ValueError('Choose Equal, Exact, or Shares.')
+
+    raw_weights = {person: form.get(f'weight_{person}', '1') for person in participants}
+    if any(not re.fullmatch(r'[1-9][0-9]{0,3}|10000', value) for value in raw_weights.values()):
+        raise ValueError('Enter whole-number weights from 1 to 10000.')
+    weights = {person: int(value) for person, value in raw_weights.items()}
+    total_weight = sum(weights.values())
+    portions = {person: divmod(amount * weight, total_weight) for person, weight in weights.items()}
+    shares = {person: whole for person, (whole, _) in portions.items()}
+    remainder = amount - sum(shares.values())
+    # Give leftover minor units to the largest fractional shares, breaking ties by member ID.
+    order = sorted(participants, key=lambda person: (-portions[person][1], person))
+    for person in order[:remainder]:
+        shares[person] += 1
+    return shares, weights
+
+
 def add_expense(trip, actor, form, existing=None):
-    when = instant(form['when'],trip['zone'])
-    amount = money(form['amount'],trip['currency'])
-    selected = sorted(set(form.getlist('participants')))
-    people = {m['id']:m for m in trip['members']}
+    """Validate an expense and preserve the original author and ID when editing."""
+    currency = trip['currency']
+    when = instant(form['when'], trip['zone'])
+    amount = money(form['amount'], currency)
+    participants = sorted(set(form.getlist('participants')))
+    people = {member['id']: member for member in trip['members']}
     audience = 'auto' if form.get('audience') == 'auto' else 'selected'
     if audience == 'auto':
         if form['split'] != 'Equal':
             raise ValueError('Automatic participation requires an equal split.')
-        selected = [i for i, member in people.items() if eligible(member, when)] or [form['payer']]
-    if not amount or not selected:
+        participants = [person for person, member in people.items() if eligible(member, when)] or [form['payer']]
+    if not amount or not participants:
         raise ValueError('Enter a positive amount and select participants.')
-    if form['payer'] not in people or set(selected) - people.keys() or form['category'] not in CATEGORIES:
+    payer, category = form['payer'], form['category']
+    if payer not in people or set(participants) - people.keys() or category not in CATEGORIES:
         raise ValueError('Choose trip members and an expense category.')
-    override = audience == 'selected' and any(not eligible(people[i],when) for i in selected)
+    override = audience == 'selected' and any(not eligible(people[person], when) for person in participants)
     if override and (actor != trip['admin'] or not form.get('override')):
         raise ValueError('These participants were outside the trip at that time. An admin can confirm an override.')
-    if form['split'] == 'Exact':
-        shares = {i:money(form.get('exact_'+i),trip['currency']) for i in selected}
-        if sum(shares.values()) != amount:
-            raise ValueError('Exact shares must add up to the expense total.')
-    elif form['split'] == 'Equal':
-        shares = equal_shares(amount, selected)
-    elif form['split'] == 'Shares':
-        weights = {i: form.get('weight_'+i, '1') for i in selected}
-        if any(not re.fullmatch(r'[1-9][0-9]{0,3}|10000', value) for value in weights.values()):
-            raise ValueError('Enter whole-number weights from 1 to 10000.')
-        total_weight = sum(map(int, weights.values()))
-        portions = {i: divmod(amount * int(weights[i]), total_weight) for i in selected}
-        shares = {i: part for i, (part, _) in portions.items()}
-        remainder = amount - sum(shares.values())
-        for i in sorted(selected, key=lambda i: (-portions[i][1], i))[:remainder]:
-            shares[i] += 1
-    else:
-        raise ValueError('Choose Equal, Exact, or Shares.')
-    location = form.get('stop','')
-    if location and location not in {s['id'] for s in trip['stops']} and not (existing and existing['stop'] == location):
+    split = form['split']
+    shares, weights = _allocate_expense(amount, currency, split, participants, form)
+    location = form.get('stop', '')
+    # Historical expenses can keep their stop after it is removed from the route.
+    keeps_previous_stop = existing is not None and existing['stop'] == location
+    if location and not keeps_previous_stop and all(stop['id'] != location for stop in trip['stops']):
         raise ValueError('Select an existing stop.')
-    expense = dict(id=existing['id'] if existing else uid(), title=required(form['title'],'an expense title'),
-        amount=amount, when=when, category=form['category'], payer=form['payer'], shares=shares, stop=location,
-        fixed=bool(form.get('fixed')), override=override, split=form['split'], audience=audience,
-        notes=(form.get('notes') or '').strip()[:600], author=existing.get('author', actor) if existing else actor)
-    if form['split'] == 'Shares':
-        expense['weights'] = {i: int(weight) for i, weight in weights.items()}
+
+    expense = dict(
+        id=existing['id'] if existing else uid(),
+        title=required(form['title'], 'an expense title'),
+        amount=amount, when=when, category=category, payer=payer, shares=shares, stop=location,
+        fixed=bool(form.get('fixed')), override=override, split=split, audience=audience,
+        notes=(form.get('notes') or '').strip()[:600], author=existing.get('author', actor) if existing else actor,
+    )
+    if weights is not None:
+        expense['weights'] = weights
     if existing is None:
         trip['expenses'].append(expense)
     else:
@@ -190,23 +242,31 @@ def add_expense(trip, actor, form, existing=None):
     return expense
 
 def record_activity(trip, actor, description):
+    """Append an audit entry to the trip log, capping history at the 200 most recent events."""
     events = trip.setdefault('activity', [])
     events.append(dict(actor=actor, text=description, when=now()))
     del events[:-200]
 
 def report(trip):
+    """Aggregate the ledger once for balances, category totals, and map spending."""
     paid, used, categories, days, places = (Counter() for _ in range(5))
-    for e in trip['expenses']:
-        paid[e['payer']] += e['amount']
-        used.update(e['shares'])
-        categories[e['category']] += e['amount']
-        day = datetime.fromisoformat(e['when']).astimezone(ZoneInfo(trip['zone'])).date().isoformat()
-        days[day] += e['amount']
-        places[e['stop']] += e['amount']
-    net = {m['id']:paid[m['id']] - used[m['id']] for m in trip['members']}
-    return dict(total=sum(paid.values()), paid=paid, used=used, net=net, categories=categories, days=dict(sorted(days.items())), places=places)
+    zone = ZoneInfo(trip['zone'])
+    for expense in trip['expenses']:
+        amount = expense['amount']
+        paid[expense['payer']] += amount
+        used.update(expense['shares'])
+        categories[expense['category']] += amount
+        day = datetime.fromisoformat(expense['when']).astimezone(zone).date().isoformat()
+        days[day] += amount
+        places[expense['stop']] += amount
+    net = {member['id']: paid[member['id']] - used[member['id']] for member in trip['members']}
+    return dict(
+        total=sum(paid.values()), paid=paid, used=used, net=net,
+        categories=categories, days=dict(sorted(days.items())), places=places,
+    )
 
 def settlement(net):
+    """Return transfers that clear the ledger and whether the minimum was computed."""
     waiting = defaultdict(list)
     result = []
     for person, balance in sorted(net.items()):
@@ -235,6 +295,8 @@ def settlement(net):
         return payments
 
     if len(people) > 18:
+        # Exact subset DP runs in O(n * 2^n) time/memory; cap at 18 unmatched balances and fall
+        # back to greedy matching (optimal=False) so large rosters stay responsive.
         return result + match(people), False
     # Maximize disjoint zero-sum groups using the best ordering of each subset.
     sums = [0] * (1 << len(people))
@@ -254,6 +316,7 @@ def settlement(net):
             available ^= bit
         counts[mask] = best + (sums[mask] == 0)
     mask, group = len(sums)-1, []
+    # Walk the selected ordering backward. Each zero-sum remainder ends a group.
     while mask:
         i = chosen[mask]
         group.append(people[i])
@@ -265,9 +328,11 @@ def settlement(net):
 
 
 def transfers(net):
+    """Return only the settlement transfer tuples, discarding the optimality flag."""
     return settlement(net)[0]
 
 def demo():
+    """Build the default standalone Rajasthan demo trip fixture with sample expenses and memories."""
     people = [member(n,'2026-12-01T00:00:00+00:00') for n in ('Aman','Riya','Karan','Neha')]
     people[-1]['joined'] = '2026-12-04T00:00:00+00:00'
     t = new_trip('Rajasthan Trip',people[0],'Delhi','Udaipur','2026-12-01','2026-12-06','INR','Asia/Kolkata')

@@ -13,6 +13,7 @@ COLLECTION = "iit-patna"
 
 
 class Stop(NamedTuple):
+    """Scheduled route stop definition for a curated demo itinerary."""
     name: str
     arrival: str
     departure: str
@@ -21,6 +22,7 @@ class Stop(NamedTuple):
 
 
 class Expense(NamedTuple):
+    """Seeded ledger expense definition for a curated demo itinerary."""
     title: str
     category: str
     rupees: int
@@ -33,6 +35,7 @@ class Expense(NamedTuple):
 
 
 class Memory(NamedTuple):
+    """Timestamped journal note attached to a stop in a demo itinerary."""
     stop: str
     when: str
     author: str
@@ -40,6 +43,7 @@ class Memory(NamedTuple):
 
 
 class Itinerary(NamedTuple):
+    """Complete IIT Patna demo trip specification including stops, roster events, and ledger."""
     name: str
     start: str
     stops: tuple[Stop, ...]
@@ -185,6 +189,7 @@ ITINERARIES = {
 
 
 def build_demo_trip(itinerary):
+    """Materialize an ``Itinerary`` specification into an editable trip dictionary."""
     start = itinerary.start
     joined = d.instant(f"{start}T06:00", ZONE)
     members = {name: d.member(name, joined) for name in TRAVELERS}

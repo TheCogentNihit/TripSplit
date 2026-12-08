@@ -1,3 +1,8 @@
+/**
+ * Landing page choreography: animated tile board, hover/keyboard menu,
+ * modal auth transitions, custom pointer cursor, and session cleanup on sign-out.
+ */
+
 const board = document.querySelector('.landing-board');
 const tiles = document.querySelector('.landing-tiles');
 const menu = document.querySelector('.landing-menu');
@@ -21,8 +26,12 @@ let moving = false;
 let sourceLink;
 let loginOpen = Boolean(login?.open);
 
+/**
+ * Advance the landing tile frame loop while the board is idle and visible.
+ */
 function runLoop() {
   clearTimeout(timer);
+  // Keep moving tiles still while a visitor targets them or opens the sign-in form.
   if (paused || reducedMotion.matches || board.matches(':hover, :focus-within') ||
       loginOpen || moving || document.hidden) return;
 
@@ -41,9 +50,11 @@ reducedMotion.addEventListener('change', runLoop);
 document.addEventListener('visibilitychange', runLoop);
 
 motionButton.hidden = false;
+motionButton.setAttribute('aria-pressed', String(paused));
 motionButton.addEventListener('click', () => {
   paused = !paused;
   motionButton.textContent = paused ? 'Play animation' : 'Pause animation';
+  motionButton.setAttribute('aria-pressed', String(paused));
   runLoop();
 });
 
@@ -57,6 +68,8 @@ menu.addEventListener('focusout', (event) => {
   if (!menu.contains(event.relatedTarget) && !menu.matches(':hover')) menu.open = false;
 });
 logo.addEventListener('click', (event) => {
+  // On hover-capable pointers, pointerenter already opened the menu; ignore pointer clicks (event.detail > 0)
+  // so <details> doesn't immediately toggle shut, while preserving keyboard Enter/Space (event.detail === 0).
   if (finePointer.matches && event.detail && menu.open) event.preventDefault();
   if (!reducedMotion.matches) {
     logo.animate(
@@ -76,19 +89,34 @@ menu.addEventListener('keydown', (event) => {
   }
 });
 
+/**
+ * Compute an inset() clip-path matching a tile's current viewport rect.
+ * @param {Element} tile
+ * @returns {string}
+ */
 function tileShape(tile) {
   const rect = tile.getBoundingClientRect();
   return `inset(${rect.top}px ${innerWidth - rect.right}px ${innerHeight - rect.bottom}px ${rect.left}px round 20px)`;
 }
 
+/**
+ * Copy a tile's CSS accent color variable onto an overlay element.
+ * @param {HTMLElement} node
+ * @param {Element} tile
+ */
 function cover(node, tile) {
   node.style.setProperty('--tile', getComputedStyle(tile).getPropertyValue('--tile'));
 }
 
+/**
+ * Open the login dialog, animating from the clicked tile when motion is enabled.
+ * @param {HTMLAnchorElement} link
+ */
 function openLogin(link) {
   const form = login.querySelector('form');
   const tile = link.classList.contains('landing-tile') ? link : null;
   form.elements.section.value = link.dataset.section || '';
+  // Remember the opener so keyboard focus can return there when the dialog closes.
   sourceLink = link;
   activeTile = tile;
   if (tile) cover(login, tile);
@@ -111,6 +139,9 @@ function openLogin(link) {
   );
 }
 
+/**
+ * Close the login dialog and return focus to its triggering link or menu summary.
+ */
 function closeLogin() {
   if (!sourceLink) {
     location.assign(login.querySelector('.login-close').href);
@@ -185,6 +216,7 @@ document.addEventListener('click', (event) => {
   }
 });
 window.addEventListener('pageshow', () => {
+  // Browsers can restore the page without rerunning this script when navigating Back.
   curtain.hidden = true;
   moving = false;
   runLoop();
@@ -195,9 +227,26 @@ let cursorY = 0;
 let cursorFrame;
 const cursorLabel = cursor.firstElementChild;
 
+/**
+ * Hide the floating custom cursor label.
+ */
 function clearCursor() {
   cursor.classList.remove('is-visible');
 }
+
+document.addEventListener('submit', (event) => {
+  const action = event.target?.getAttribute?.('action') || '';
+  if (!action.endsWith('/auth/logout') && !action.endsWith('/switch-guest')) return;
+  try {
+    // Clear tab-scoped discovery caches so a signed-out or switched session cannot read prior trip data.
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('tripsplit.recommendations:')) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors when sessionStorage is unavailable.
+  }
+});
 
 document.addEventListener('pointermove', (event) => {
   if (event.pointerType !== 'mouse' || !finePointer.matches || reducedMotion.matches) return;

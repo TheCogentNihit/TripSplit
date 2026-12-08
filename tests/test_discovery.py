@@ -1,3 +1,5 @@
+"""Tests for place discovery, provider fallbacks, quotas, and access boundaries."""
+
 import io
 import json
 import os
@@ -145,10 +147,20 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(asset.mimetype, "image/webp")
         stops = {stop["name"]: stop for stop in self.map_payload(result, "map-data")}
         self.assertEqual(stops["Jaipur"]["photo"], photo)
+        self.assertEqual(stops["Jaipur"]["index"], 2)
+        self.assertEqual(stops["Jaipur"]["total"], "₹11,400.00")
+        self.assertEqual(stops["Jaipur"]["memories"], 1)
         self.assertEqual(cards["A custom place"]["coords"], [26.9124, 75.7873])
         self.assertTrue(cards["A custom place"]["saved"])
         self.assertFalse(cards["A custom place"]["precise"])
         self.assertIsNone(cards["A custom place"]["photo"])
+
+        removed = self.client.post(trip + "/update", data={
+            "csrf": self.csrf, "version": "2", "tab": "Map", "action": "remove-stop", "id": self.form["stop"],
+        })
+        self.assertEqual(removed.status_code, 302)
+        archived = self.map_payload(self.client.get(removed.location), "map-data")[0]
+        self.assertEqual(archived, {**stops["Jaipur"], "active": False, "index": 0})
 
     def test_google_places_listings_are_excluded_from_leaflet_payload(self):
         provider = {
@@ -290,3 +302,62 @@ class DiscoveryTests(unittest.TestCase):
             with patch("web.discovery.urlopen", return_value=oversized):
                 fallback = self.client.post(self.path, data=self.form)
             self.assertEqual(fallback.status_code, 200)
+
+    def test_outsider_cannot_discover_places_for_another_trip(self):
+        outsider = server.app.test_client()
+        outsider.get("/home")
+        with outsider.session_transaction() as session:
+            outsider_csrf = session["csrf"]
+        response = outsider.post(self.path, data={**self.form, "csrf": outsider_csrf})
+        self.assertEqual(response.status_code, 404)
+
+    def test_closed_trip_and_departed_member_cannot_save_discovered_places(self):
+        trip_path = self.path.removesuffix("/discover")
+        with closing(server.db()) as con:
+            trip = json.loads(con.execute("SELECT data FROM trips").fetchone()[0])
+
+        # Departed member sees read-only discovery results and gets 403 on save-place.
+        guest = server.app.test_client()
+        guest.get("/home")
+        with guest.session_transaction() as session:
+            guest_csrf = session["csrf"]
+        joined = guest.post(f"/join/{trip['invite']}", data={"csrf": guest_csrf, "display": "Guest"})
+        self.assertEqual(joined.status_code, 302)
+        with closing(server.db()) as con:
+            trip = json.loads(con.execute("SELECT data FROM trips").fetchone()[0])
+        guest_id = next(m["id"] for m in trip["members"] if m["name"] == "Guest")
+        self.client.post(trip_path + "/update", data={
+            "csrf": self.csrf, "version": trip["version"], "tab": "Members",
+            "action": "leave", "member": guest_id,
+        })
+        departed_discover = guest.post(self.path, data={**self.form, "csrf": guest_csrf})
+        self.assertEqual(departed_discover.status_code, 200)
+        self.assertNotIn("Save to ", departed_discover.text)
+        self.assertNotIn('value="save-place"', departed_discover.text)
+        with closing(server.db()) as con:
+            version = json.loads(con.execute("SELECT data FROM trips").fetchone()[0])["version"]
+        departed_save = guest.post(trip_path + "/update", data={
+            "csrf": guest_csrf, "version": version, "tab": "Route",
+            "action": "save-place", "stop": self.form["stop"], "place": "Hawa Mahal",
+        })
+        self.assertEqual(departed_save.status_code, 403)
+
+        # Closed trip returns read-only discovery results for admin too and 403 on save-place.
+        self.client.post(trip_path + "/update", data={
+            "csrf": self.csrf, "version": version, "tab": "Settlement", "action": "close",
+        })
+        closed_discover = self.client.post(self.path, data=self.form)
+        self.assertEqual(closed_discover.status_code, 200)
+        self.assertNotIn("Save to ", closed_discover.text)
+        self.assertNotIn('value="save-place"', closed_discover.text)
+        closed_save = self.client.post(trip_path + "/update", data={
+            "csrf": self.csrf, "version": version + 1, "tab": "Route",
+            "action": "save-place", "stop": self.form["stop"], "place": "Hawa Mahal",
+        })
+        self.assertEqual(closed_save.status_code, 403)
+
+    def test_invalid_stop_or_kind_returns_bad_request(self):
+        bad_stop = self.client.post(self.path, data={**self.form, "stop": "unknown-stop"})
+        self.assertEqual(bad_stop.status_code, 400)
+        bad_kind = self.client.post(self.path, data={**self.form, "kind": "Nightlife"})
+        self.assertEqual(bad_kind.status_code, 400)

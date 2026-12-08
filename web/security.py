@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS discovery_quota (
 CREATE INDEX IF NOT EXISTS discovery_quota_hour ON discovery_quota(hour);
 """
 
+# Default-deny everything without 'unsafe-inline'; img-src allows data: for QR SVGs and OSM for map tiles.
 CONTENT_SECURITY_POLICY = "; ".join((
     "default-src 'none'",
     "script-src 'self'",
@@ -38,6 +40,7 @@ CONTENT_SECURITY_POLICY = "; ".join((
 
 
 def signing_key(directory):
+    """Return configured signing material or a shared local key with private permissions."""
     configured = os.environ.get("TRIPSPLIT_SECRET_KEY", "").encode()
     if configured:
         if len(configured) < 32:
@@ -85,6 +88,7 @@ def reserve_quota(connection, limits):
 
 
 def reserve_discovery(connection, identity, per_user, total, secret=None, address=None, per_peer=None):
+    """Charge per-user, global, and optional keyed-peer discovery quotas atomically."""
     # Keep the existing buckets so restarting does not reset discovery usage.
     limits = {f"user:{identity}": per_user, "all": total}
     if secret is not None and per_peer is not None:
@@ -93,7 +97,26 @@ def reserve_discovery(connection, identity, per_user, total, secret=None, addres
     return reserve_quota(connection, limits)
 
 
+def guest_pin_secret(secret, trip_id, pin):
+    """Bind a short PIN to its trip and the server secret before password hashing."""
+    # A 6-digit PIN has only 10^6 combinations; HMAC-keying with the server secret prevents offline cracking.
+    if not re.fullmatch(r'[0-9]{6}', pin):
+        raise ValueError('Enter a six-digit guest PIN.')
+    return hmac.digest(secret, f'{trip_id}:{pin}'.encode(), 'sha256').hex()
+
+
+def spreadsheet_cell(value):
+    """Keep user-entered text literal when someone opens the CSV in a spreadsheet."""
+    if isinstance(value, str) and (
+        value.startswith(('\t', '\r', '\n')) or value.lstrip().startswith(('=', '+', '-', '@'))
+    ):
+        return "'" + value
+    return value
+
+
 def limit_public_action(connect, secret, address, action, per_peer, total):
+    """Enforce hourly per-peer and global rate limits on unauthenticated endpoints."""
+    # Use a keyed bucket instead of persisting raw peer addresses in the quota table.
     peer = hmac.new(secret, (address or "unknown").encode(), hashlib.sha256).hexdigest()
     with closing(connect()) as con:
         allowed = reserve_quota(con, {
@@ -108,7 +131,10 @@ def limit_public_action(connect, secret, address, action, per_peer, total):
 
 
 class PrivateRequestHandler(WSGIRequestHandler):
+    """Keep invite codes out of the local Flask access log."""
+
     def log_request(self, code="-", size="-"):
+        """Redact invite tokens and strip query parameters on auth paths before logging."""
         path = self.path.partition("?")[0]
         normalized = "/" + path.lstrip("/")
         if normalized.startswith("/join/"):

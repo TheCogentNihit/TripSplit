@@ -1,6 +1,9 @@
+"""Regression tests for TripSplit accounts, sessions, invites, and guest seat flows."""
+
 import json
 import re
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
@@ -14,7 +17,7 @@ from web import app as server
 from web import domain
 from web.accounts import DEMO_PROFILES, session_digest
 from web.demo_trips import CAMPUS, ITINERARIES
-from web.security import limit_public_action
+from web.security import guest_pin_secret, limit_public_action
 from web.travel_data import GUIDE
 
 
@@ -149,6 +152,47 @@ class AccountTests(unittest.TestCase):
         self.assertIn('Jaipur hotel', csv.text)
         self.assertEqual(outsider.get(trip_path + '/expenses.csv').status_code, 404)
         self.assertEqual(outsider.get(trip_path + '/version').status_code, 404)
+
+    def test_expense_author_permissions_and_validation_survive_edits(self):
+        owner, member = server.app.test_client(), server.app.test_client()
+        path = urlsplit(self.login(owner).location).path
+        self.assertEqual(urlsplit(self.login(member, index=1).location).path, path)
+        trip_id = path.rsplit('/', 1)[1]
+
+        def load_trip():
+            with closing(server.db()) as connection:
+                record = connection.execute('SELECT data FROM trips WHERE id=?', (trip_id,)).fetchone()
+            return json.loads(record[0])
+
+        original = load_trip()
+        hotel, dinner = original['expenses'][:2]
+        data = {'csrf': self.csrf(member), 'version': original['version'], 'tab': 'Expenses'}
+        forbidden = member.post(path + '/update', data={**data, 'action': 'delete-expense', 'id': hotel['id']})
+        self.assertEqual(forbidden.status_code, 403)
+
+        edit = {
+            **data, 'action': 'edit-expense', 'id': dinner['id'], 'title': 'Shared dinner',
+            'when': dinner['when'], 'amount': '2400', 'payer': original['admin'],
+            'category': dinner['category'], 'participants': list(dinner['shares']), 'stop': dinner['stop'],
+        }
+        exact_shares = {f'exact_{person}': '1' for person in dinner['shares']}
+        bad = member.post(path + '/update', data={**edit, **exact_shares, 'split': 'Exact'}, follow_redirects=True)
+        self.assertIn('Exact shares must add up to the expense total.', bad.text)
+        self.assertEqual(load_trip(), original)
+
+        valid = member.post(path + '/update', data={**edit, 'split': 'Equal'})
+        self.assertEqual(valid.status_code, 302)
+        updated = load_trip()
+        saved = updated['expenses'][1]
+        self.assertEqual(saved['author'], dinner['payer'])
+        self.assertEqual(saved['payer'], original['admin'])
+        removed = member.post(path + '/update', data={
+            **data, 'version': updated['version'], 'action': 'delete-expense', 'id': saved['id'],
+        })
+        self.assertEqual(removed.status_code, 302)
+        trip = load_trip()
+        self.assertNotIn(dinner['id'], {expense['id'] for expense in trip['expenses']})
+        self.assertEqual(trip['activity'][-1]['text'], 'Removed an expense')
 
     def test_regular_trip_invites_and_membership_periods(self):
         admin = server.app.test_client()
@@ -443,3 +487,178 @@ class AccountTests(unittest.TestCase):
         with closing(server.db()) as connection:
             pin_hits = connection.execute("SELECT hits FROM discovery_quota WHERE scope='public:guest-pin:all'").fetchone()
         self.assertIsNone(pin_hits)
+
+    def test_guest_pin_lockout_and_secret_validation(self):
+        for bad_pin in ("", "12345", "1234567", "12345a", "abcdef", "123 45"):
+            with self.subTest(bad_pin=bad_pin), self.assertRaises(ValueError):
+                guest_pin_secret(b"x" * 32, "trip-1", bad_pin)
+        self.assertNotEqual(
+            guest_pin_secret(b"x" * 32, "trip-1", "739014"),
+            guest_pin_secret(b"x" * 32, "trip-2", "739014"),
+        )
+
+        owner, guest, attacker = (server.app.test_client() for _ in range(3))
+        trip_path = owner.post("/create", data={"csrf": self.csrf(owner), "demo": "1"}).location.split("?")[0]
+        members = owner.get(trip_path + "?tab=Members")
+        code = re.search(r'id="invite-code" readonly value="([^"]+)"', members.text)[1]
+        invite = owner.post("/join", data={"csrf": self.csrf(owner), "code": code}).location
+        guest.post(invite, data={"csrf": self.csrf(guest), "seat": "new", "display": "Guest traveler", "pin": "739014"})
+
+        for attempt in range(8):
+            wrong = attacker.post(
+                invite,
+                data={"csrf": self.csrf(attacker), "seat": "return", "display": "Guest traveler", "pin": "000000"},
+            )
+            self.assertEqual(wrong.status_code, 302, f"attempt {attempt + 1}")
+        locked = attacker.post(
+            invite,
+            data={"csrf": self.csrf(attacker), "seat": "return", "display": "Guest traveler", "pin": "739014"},
+        )
+        self.assertEqual(locked.status_code, 429)
+        self.assertGreater(int(locked.headers["Retry-After"]), 0)
+
+    def test_concurrent_registration_race_allows_only_one_winner(self):
+        barrier = threading.Barrier(2)
+
+        def submit(username):
+            client = server.app.test_client()
+            token = self.csrf(client)
+            barrier.wait(timeout=5)
+            return client.post(
+                "/auth/register",
+                data={
+                    "csrf": token,
+                    "username": username,
+                    "display": "Race Traveler",
+                    "password": "a very long race password",
+                    "confirm": "a very long race password",
+                },
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = list(pool.map(submit, ("race-user", "RACE-USER")))
+        self.assertEqual(sorted((first.status_code, second.status_code)), [302, 409])
+        with closing(server.db()) as connection:
+            count, = connection.execute("SELECT count(*) FROM accounts WHERE subject='race-user'").fetchone()
+        self.assertEqual(count, 1)
+
+    def test_switch_guest_forbidden_and_invite_qr_hidden_when_unavailable(self):
+        # Signed-in account cannot call switch_guest.
+        aman = server.app.test_client()
+        demo_path = urlsplit(self.login(aman).location).path
+        self.assertEqual(aman.post(demo_path + "/switch-guest", data={"csrf": self.csrf(aman)}).status_code, 403)
+
+        # Non-PIN guest creator cannot call switch_guest.
+        guest_creator = server.app.test_client()
+        guest_trip_path = guest_creator.post("/create", data={"csrf": self.csrf(guest_creator), "demo": "1"}).location.split("?")[0]
+        self.assertEqual(
+            guest_creator.post(guest_trip_path + "/switch-guest", data={"csrf": self.csrf(guest_creator)}).status_code,
+            403,
+        )
+
+        # invite.svg returns 404 for departed member, expired invite, and closed trip.
+        owner, member = server.app.test_client(), server.app.test_client()
+        self.assertEqual(self.register(owner, "qr-owner").status_code, 302)
+        self.assertEqual(self.register(member, "qr-member").status_code, 302)
+        created = owner.post("/create", data={
+            "csrf": self.csrf(owner), "name": "QR check", "origin": "Patna",
+            "destination": "Gaya", "start": "2026-12-07", "end": "2026-12-09", "currency": "INR",
+        })
+        trip_path = urlsplit(created.location).path
+        trip_id = trip_path.rsplit("/", 1)[1]
+        with closing(server.db()) as connection:
+            trip = json.loads(connection.execute("SELECT data FROM trips WHERE id=?", (trip_id,)).fetchone()[0])
+        invite = "/join/" + trip["invite"]
+        self.assertEqual(member.post(invite, data={"csrf": self.csrf(member)}).status_code, 302)
+        self.assertEqual(member.get(trip_path + "/invite.svg").status_code, 200)
+
+        version = owner.get(trip_path + "/version").json["version"]
+        self.assertEqual(member.post(trip_path + "/update", data={
+            "csrf": self.csrf(member), "version": version, "action": "leave-trip",
+        }).status_code, 302)
+        self.assertEqual(member.get(trip_path + "/invite.svg").status_code, 404)
+        self.assertEqual(owner.get(trip_path + "/invite.svg").status_code, 200)
+
+        with closing(server.db()) as connection, connection:
+            snap = json.loads(connection.execute("SELECT data FROM trips WHERE id=?", (trip_id,)).fetchone()[0])
+            original_expires = snap["invite_expires"]
+            snap["invite_expires"] = 0
+            connection.execute("UPDATE trips SET data=? WHERE id=?", (json.dumps(snap), trip_id))
+        self.assertEqual(owner.get(trip_path + "/invite.svg").status_code, 404)
+
+        with closing(server.db()) as connection, connection:
+            snap = json.loads(connection.execute("SELECT data FROM trips WHERE id=?", (trip_id,)).fetchone()[0])
+            snap["invite_expires"] = original_expires
+            connection.execute("UPDATE trips SET data=? WHERE id=?", (json.dumps(snap), trip_id))
+        self.assertEqual(owner.get(trip_path + "/invite.svg").status_code, 200)
+
+        version = owner.get(trip_path + "/version").json["version"]
+        self.assertEqual(owner.post(trip_path + "/update", data={
+            "csrf": self.csrf(owner), "version": version, "action": "close",
+        }).status_code, 302)
+        self.assertEqual(owner.get(trip_path + "/invite.svg").status_code, 404)
+
+    def test_join_normalization_duplicate_seat_switch_logout_and_expired_session(self):
+        owner, guest = server.app.test_client(), server.app.test_client()
+        self.assertEqual(guest.post("/join", data={"csrf": self.csrf(guest), "code": "invalid"}).status_code, 400)
+
+        trip_path = owner.post("/create", data={"csrf": self.csrf(owner), "demo": "1"}).location.split("?")[0]
+        members = owner.get(trip_path + "?tab=Members")
+        code = re.search(r'id="invite-code" readonly value="([^"]+)"', members.text)[1]
+        normalized_code = code.replace("-", "").lower()
+        spaced_upper = f"{normalized_code[:4]} - {normalized_code[4:8]} {normalized_code[8:]}".upper()
+        joined_redirect = guest.post("/join", data={"csrf": self.csrf(guest), "code": spaced_upper})
+        self.assertEqual(joined_redirect.status_code, 302)
+        self.assertEqual(joined_redirect.location, f"/join/{normalized_code}")
+
+        invite = joined_redirect.location
+        self.assertEqual(
+            guest.post(invite, data={"csrf": self.csrf(guest), "seat": "new", "display": "Guest traveler", "pin": "739014"}).status_code,
+            302,
+        )
+        duplicate = server.app.test_client()
+        dup_resp = duplicate.post(
+            invite,
+            data={"csrf": self.csrf(duplicate), "seat": "new", "display": "guest traveler", "pin": "111222"},
+            follow_redirects=True,
+        )
+        self.assertIn("That name already has a seat.", dup_resp.text)
+
+        # POST /auth/logout with switch=1 redirects to /auth/login and revokes the DB session.
+        account_client = server.app.test_client()
+        self.assertEqual(self.register(account_client, "switch-user").status_code, 302)
+        created = account_client.post("/create", data={
+            "csrf": self.csrf(account_client), "name": "Private trip", "origin": "Delhi",
+            "destination": "Agra", "start": "2026-12-07", "end": "2026-12-08", "currency": "INR",
+        })
+        private_trip_path = urlsplit(created.location).path
+        switch_out = account_client.post(
+            "/auth/logout",
+            data={"csrf": self.csrf(account_client), "switch": "1", "next": "/trips"},
+        )
+        self.assertEqual(switch_out.status_code, 302)
+        self.assertEqual(switch_out.location, "/auth/login?next=/trips")
+        self.assertNotIn("You’re signed out.", account_client.get("/home").text)
+        self.assertEqual(account_client.get(private_trip_path).status_code, 404)
+
+        # Expired account_sessions row clears account_token and rotates/clears csrf on next request.
+        self.assertEqual(
+            account_client.post("/auth/login", data={
+                "csrf": self.csrf(account_client),
+                "username": "switch-user",
+                "password": "long password for switch-user",
+            }).status_code,
+            302,
+        )
+        self.assertEqual(account_client.get(private_trip_path).status_code, 200)
+        with account_client.session_transaction() as sess:
+            old_csrf = sess["csrf"]
+            self.assertIn("account_token", sess)
+        with closing(server.db()) as connection, connection:
+            connection.execute("UPDATE account_sessions SET expires=0")
+
+        account_client.get("/home")
+        with account_client.session_transaction() as sess:
+            self.assertNotIn("account_token", sess)
+            self.assertNotEqual(sess["csrf"], old_csrf)
+        self.assertEqual(account_client.get(private_trip_path).status_code, 404)

@@ -2,12 +2,12 @@
 {% block title %}Join by code · {{config.SITE.name}}{% endblock %}
 {% block page_class %}trip-page theme-members{% endblock %}
 {% block body %}
-<main class="shell narrow">
+<main class="shell narrow" id="main-content" tabindex="-1">
   <header class="trip-heading"><h1>Join a trip</h1></header>
   <form method="post" class="panel join-form">
     <input type="hidden" name="csrf" value="{{session.csrf}}">
-    <label>Trip join code <input name="code" placeholder="XXXX-XXXX-XXXX" maxlength="48" required autocapitalize="characters" spellcheck="false"></label>
-    {% if error %}<p role="alert">{{error}}</p>{% endif %}
+    <label for="join-code-input">Trip join code <input id="join-code-input" name="code" placeholder="XXXX-XXXX-XXXX" maxlength="48" required autocomplete="off" autocapitalize="characters" spellcheck="false"{% if error %} aria-describedby="join-code-error"{% endif %}></label>
+    {% if error %}<p id="join-code-error" role="alert">{{error}}</p>{% endif %}
     <button class="primary">Continue</button>
   </form>
   <p>You can also open a shared link or scan the trip’s QR code.</p>

@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{{url_for('static', filename='library.css')}}">
 {% endblock %}
 {% block body %}
-{% macro demo_card(trip, cover, loading='lazy') %}
+{% macro demo_card(trip, cover, loading='lazy', heading='h3') %}
   <li>
     <a class="demo-card" href="{{url_for('workspace', tid=trip.id)}}" aria-labelledby="title-{{trip.id}}">
       <figure class="demo-card-photo">
@@ -13,7 +13,7 @@
         <figcaption>{{cover.subject}}</figcaption>
       </figure>
       <div class="demo-card-body">
-        <h3 id="title-{{trip.id}}">{{trip.name}}</h3>
+        <{{heading}} id="title-{{trip.id}}">{{trip.name}}</{{heading}}>
         <p class="demo-route">{{trip.stops[0].name}} <span aria-hidden="true">→</span><span class="visually-hidden"> to </span> {{trip.stops[-1].name}}</p>
         <div class="demo-card-footer">
           <div>
@@ -26,7 +26,7 @@
     </a>
   </li>
 {% endmacro %}
-<main class="trip-library" id="library">
+<main class="trip-library" id="main-content" tabindex="-1">
   <header class="library-hero">
     <div class="library-heading">
       <h1>Your trips</h1>
@@ -78,7 +78,7 @@
     {% if demo_copies %}
       <h3 class="library-copy-heading">Demo copies</h3>
       <ul class="demo-grid">
-        {% for trip in demo_copies %}{{demo_card(trip, copy_cover)}}{% endfor %}
+        {% for trip in demo_copies %}{{demo_card(trip, copy_cover, heading='h4')}}{% endfor %}
       </ul>
       {% if not demo_cards %}
       <a class="library-photo-credit" href="{{url_for('static', filename='assets/CREDITS.md')}}#map-preview-photographs">Photo credits</a>
@@ -98,8 +98,8 @@
       <form class="fields" data-trip-builder action="{{url_for('create')}}" method="post">
         <input type="hidden" name="csrf" value="{{session.csrf}}">
         <div class="wide trip-template">
-          <label>Start from a template
-            <select name="preset">
+          <label for="create-preset">Start from a template
+            <select id="create-preset" name="preset" aria-describedby="template-summary">
               <option value="">Blank trip</option>
               {% for id, preset in presets.items() %}
                 <option value="{{id}}" data-name="{{preset.name}}" data-origin="{{preset.stops[0]}}" data-destination="{{preset.stops[-1]}}"
@@ -107,15 +107,15 @@
               {% endfor %}
             </select>
           </label>
-          <p data-template-summary aria-live="polite">Templates fill in your route and travel modes. Add dates or use the suggested duration.</p>
+          <p id="template-summary" data-template-summary aria-live="polite">Templates fill in your route and travel modes. Add dates or use the suggested duration.</p>
         </div>
         {% for key, label, limit in [('name','Trip name',150),('display','Your name',60),('origin','Origin',150),('destination','Destination',150)] %}
-          <label>{{label}}<input {% if key=='display' %}required{% endif %} name="{{key}}" maxlength="{{limit}}" {% if key=='display' and g.account %}value="{{g.account.name}}"{% endif %}></label>
+          <label for="create-{{key}}">{{label}}<input id="create-{{key}}" {% if key=='display' %}required autocomplete="name"{% endif %} name="{{key}}" maxlength="{{limit}}" {% if key=='display' and g.account %}value="{{g.account.name}}"{% endif %}></label>
         {% endfor %}
-        <label>Start date<input type="date" name="start"></label>
-        <label>End date<input type="date" name="end"></label>
-        <label>Base currency<select name="currency">{% for c in currencies %}<option>{{c}}</option>{% endfor %}</select></label>
-        <label>Trip time zone<input name="zone" value="Asia/Kolkata" required></label>
+        <label for="create-start">Start date<input id="create-start" type="date" name="start"></label>
+        <label for="create-end">End date<input id="create-end" type="date" name="end"></label>
+        <label for="create-currency">Base currency<select id="create-currency" name="currency">{% for c in currencies %}<option>{{c}}</option>{% endfor %}</select></label>
+        <label for="create-zone">Trip time zone<input id="create-zone" name="zone" value="Asia/Kolkata" required></label>
         <button class="primary">Create trip</button>
       </form>
       {% endif %}

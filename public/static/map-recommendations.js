@@ -1,7 +1,15 @@
+/**
+ * Map recommendations overlay, sessionStorage discovery cache, accessible hover/focus
+ * preview tooltips, and XSS-safe DOM builders for place cards and attribution links.
+ */
+
+// ── Tab-scoped recent discovery storage ─────────────────────────────────────
+
 (() => {
   const results = document.querySelector('#discovery-map-results');
   if (!results) return;
   try {
+    // Persist Jinja |tojson results from the inert DOM script node into tab-scoped sessionStorage.
     sessionStorage.setItem(`tripsplit.recommendations:${results.dataset.scope}`, results.textContent);
   } catch {
     // The route's recommendations are still available without browser storage.
@@ -11,6 +19,13 @@
 let previewMarker;
 let previewTooltip;
 
+// ── Map recommendation layer & list rendering ───────────────────────────────
+
+/**
+ * Mount the recommendation markers, category filter, and linked place list onto a Leaflet map.
+ * @param {L.Map} map
+ * @returns {L.LayerGroup}
+ */
 function mountMapRecommendations(map) {
   const data = document.querySelector('#map-recommendation-data');
   const filter = document.querySelector('#recommendation-filter');
@@ -19,6 +34,7 @@ function mountMapRecommendations(map) {
   const recent = readRecentRecommendations(data.dataset.scope);
   const items = new Map();
 
+  // Server recommendations arrive via an inert |tojson <script> node rather than inline JS.
   for (const item of [...JSON.parse(data.textContent), ...recent]) {
     const location = item.precise && item.coords ? item.coords.join(',') : item.city.toLowerCase();
     const key = `${location}:${item.name.toLowerCase()}`;
@@ -39,6 +55,9 @@ function mountMapRecommendations(map) {
   const layer = L.layerGroup().addTo(map);
   const container = map.getContainer();
 
+  /**
+   * Render filtered recommendation markers on the map and matching rows in the sidebar list.
+   */
   function render() {
     layer.clearLayers();
     list.replaceChildren();
@@ -51,6 +70,7 @@ function mountMapRecommendations(map) {
 
     for (const item of shown) {
       if (!item.coords) continue;
+      // A single pin can open all recommendations that share a coordinate.
       const key = item.coords.join(',');
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(item);
@@ -63,12 +83,16 @@ function mountMapRecommendations(map) {
       const title = group.length === 1 ? first.name : `${group.length} recommendations near ${first.city}`;
       const icon = L.divIcon({
         className: `recommendation-marker${precise ? '' : ' recommendation-marker-area'}`,
-        html: String(group.length),
+        html: `<span aria-hidden="true">${group.length}</span>`,
         iconSize: [28, 28],
         iconAnchor: precise ? [14, 39] : [-9, 31],
         popupAnchor: precise ? [0, -40] : [23, -32],
       });
-      const marker = L.marker(first.coords, { icon, title, alt: title, zIndexOffset: 80 }).addTo(layer);
+      const marker = L.marker(first.coords, { icon, title, alt: title, zIndexOffset: 80 });
+      marker.on('add', () => {
+        marker.getElement()?.setAttribute('aria-label', title);
+      });
+      marker.addTo(layer);
       for (const item of group) markers.set(item, marker);
       const size = map.getSize();
       let popup;
@@ -104,6 +128,8 @@ function mountMapRecommendations(map) {
           container.scrollIntoView({ block: 'nearest' });
           map.setView(marker.getLatLng(), item.precise ? 15 : 12, { animate: false });
           marker.openPopup();
+          const liveStatus = status || document.querySelector('#gps');
+          if (liveStatus) liveStatus.textContent = `Centered map on ${item.name}.`;
         });
         row.append(show);
       }
@@ -127,6 +153,11 @@ function mountMapRecommendations(map) {
   return layer;
 }
 
+/**
+ * Parse and validate cached discovery recommendations from sessionStorage for a trip scope.
+ * @param {string} scope
+ * @returns {Array<object>}
+ */
 function readRecentRecommendations(scope) {
   try {
     const recent = JSON.parse(sessionStorage.getItem(`tripsplit.recommendations:${scope}`) || '[]');
@@ -139,9 +170,18 @@ function readRecentRecommendations(scope) {
   }
 }
 
+// ── Hover/focus preview tooltip ─────────────────────────────────────────────
+
+/**
+ * Build a compact preview element for a single recommendation or a co-located group.
+ * @param {Array<object>} group
+ * @param {string} title
+ * @returns {HTMLElement}
+ */
 function recommendationPreview(group, title) {
   if (group.length === 1) return recommendationDetails(group[0], 'preview');
 
+  // Build preview nodes via createElement + textContent to prevent XSS from place metadata.
   const preview = document.createElement('article');
   const heading = document.createElement('h3');
   heading.textContent = title;
@@ -158,14 +198,24 @@ function recommendationPreview(group, title) {
   return preview;
 }
 
+/**
+ * Attach a shared hover and keyboard-focus preview tooltip to a Leaflet marker.
+ * @param {L.Map} map
+ * @param {L.Marker} marker
+ * @param {() => HTMLElement} render
+ * @param {[number, number]} offset
+ */
 function attachMapPreview(map, marker, render, offset) {
+  // Pointer hover and keyboard focus open the same preview.
   function hide() {
     if (previewMarker !== marker) return;
+    marker.getElement()?.removeAttribute('aria-describedby');
     previewTooltip.remove();
     previewMarker = undefined;
   }
   function show() {
     if (previewMarker === marker || marker.isPopupOpen()) return;
+    if (previewMarker) previewMarker.getElement()?.removeAttribute('aria-describedby');
     const point = map.latLngToContainerPoint(marker.getLatLng()).add(L.point(offset));
     const size = map.getSize();
     let placement = { direction: 'auto', offset };
@@ -181,6 +231,9 @@ function attachMapPreview(map, marker, render, offset) {
       .setLatLng(marker.getLatLng())
       .setContent(render())
       .addTo(map);
+    const tooltipElement = previewTooltip.getElement();
+    if (tooltipElement) tooltipElement.id = 'map-preview-tooltip';
+    marker.getElement()?.setAttribute('aria-describedby', 'map-preview-tooltip');
     previewMarker = marker;
   }
   function bindKeyboard() {
@@ -192,7 +245,16 @@ function attachMapPreview(map, marker, render, offset) {
   bindKeyboard();
 }
 
+// ── Safe DOM builders & URL validation ──────────────────────────────────────
+
+/**
+ * Render a verified local place thumbnail and CC BY-SA 4.0 attribution caption.
+ * @param {object | null | undefined} photo
+ * @param {boolean} [showLinks]
+ * @returns {HTMLElement | null}
+ */
 function mapPhoto(photo, showLinks = false) {
+  // Allow only lowercase bundled .webp filenames to prevent path traversal or remote image loads.
   if (!photo || !/^[a-z-]+\.webp$/.test(photo.filename)) return null;
 
   const figure = document.createElement('figure');
@@ -204,6 +266,7 @@ function mapPhoto(photo, showLinks = false) {
   image.src = `/static/assets/places/${photo.filename}`;
   const caption = document.createElement('figcaption');
   caption.append(`${photo.subject} · `);
+  // Restrict clickable attribution links to verified Wikimedia Commons source and CC BY-SA 4.0 URLs.
   if (showLinks && typeof photo.source === 'string' && photo.source.startsWith('https://commons.wikimedia.org/') &&
       photo.license === 'https://creativecommons.org/licenses/by-sa/4.0/') {
     caption.append(externalMapLink(photo.source, photo.author), ' · ', externalMapLink(photo.license, 'CC BY-SA 4.0'));
@@ -214,6 +277,12 @@ function mapPhoto(photo, showLinks = false) {
   return figure;
 }
 
+/**
+ * Create an external link element with noopener/noreferrer protections.
+ * @param {string} url
+ * @param {string} label
+ * @returns {HTMLAnchorElement}
+ */
 function externalMapLink(url, label) {
   const link = document.createElement('a');
   link.href = url;
@@ -223,7 +292,14 @@ function externalMapLink(url, label) {
   return link;
 }
 
+/**
+ * Build a full, popup, or preview article element for a recommendation using safe DOM APIs.
+ * @param {object} item
+ * @param {'list' | 'popup' | 'preview'} [display]
+ * @returns {HTMLElement}
+ */
 function recommendationDetails(item, display = 'list') {
+  // Use createElement + textContent rather than innerHTML so AI/place text cannot inject HTML.
   const article = document.createElement('article');
   const title = document.createElement('h3');
   title.textContent = item.name;
@@ -248,6 +324,7 @@ function recommendationDetails(item, display = 'list') {
 
   if (display === 'preview') return article;
   for (const [url, label] of [[item.link, 'Open in Google Maps'], [item.source, 'Guide source']]) {
+    // Permit only https:// external URLs so untrusted data cannot inject javascript: or data: links.
     if (typeof url !== 'string' || !url.startsWith('https://')) continue;
     article.append(externalMapLink(url, label));
   }

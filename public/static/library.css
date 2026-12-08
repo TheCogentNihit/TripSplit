@@ -117,7 +117,7 @@
   padding-bottom: 12px;
 }
 
-.demo-card h3 {
+.demo-card :is(h3, h4) {
   margin: 0;
   font: 400 clamp(1.7rem, 3vw, 2.25rem) / 1.05 Instrument, Georgia, serif;
   overflow-wrap: anywhere;

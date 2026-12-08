@@ -4,6 +4,7 @@ from typing import NamedTuple
 
 
 class GuidePlace(NamedTuple):
+    """Sourced local travel recommendation entry with optional tip and coordinates."""
     name: str
     area: str
     description: str
